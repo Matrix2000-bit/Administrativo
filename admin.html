@@ -1616,6 +1616,850 @@ ${lineaRef}${detallePagoExtra.trim()}
         mostrarToast("Error de conexión con el servidor.", true);
       }
     }
+    
+
+
+const URL_SCRIPT_MANTENIMIENTO = "https://script.google.com/macros/s/AKfycbxyrEpW79OETfUmEiXBGLPlJjJk_559xg3E2fptfijaYlxogp1kt6mBnvcQAJ8DLhTj/exec";
+
+const CFG_EXT = {
+  get binance() { return Number(localStorage.getItem("ext_tasa_binance") || 1100); },
+  set binance(v) { localStorage.setItem("ext_tasa_binance", v); },
+  get ganancia() { return Number(localStorage.getItem("ext_porc_ganancia") || 30); },
+  set ganancia(v) { localStorage.setItem("ext_porc_ganancia", v); },
+  get casheaModo() { return localStorage.getItem("ext_cashea_modo") || "AUTO_8"; },
+  set casheaModo(v) { localStorage.setItem("ext_cashea_modo", v); },
+  get casheaManual() { return Number(localStorage.getItem("ext_cashea_manual") || 8); },
+  set casheaManual(v) { localStorage.setItem("ext_cashea_manual", v); },
+  get nivelModo() { return localStorage.getItem("ext_nivel_modo") || "AUTO"; },
+  set nivelModo(v) { localStorage.setItem("ext_nivel_modo", v); },
+  get nivelManual() { return Number(localStorage.getItem("ext_nivel_manual") || 50); },
+  set nivelManual(v) { localStorage.setItem("ext_nivel_manual", v); },
+  get ticketOn() { return localStorage.getItem("ext_ticket_on") === "1"; },
+  set ticketOn(v) { localStorage.setItem("ext_ticket_on", v ? "1" : "0"); },
+  getPorcCasheaReal() {
+    if (this.casheaModo === "AUTO_4") return 4;
+    if (this.casheaModo === "AUTO_8") return 8;
+    if (this.casheaModo === "AUTO_2") return 2;
+    return Number(this.casheaManual || 8);
+  }
+};
+
+window.addEventListener("DOMContentLoaded", () => {
+  const st = document.createElement("style");
+  st.textContent = `
+    @media print {
+      body.print-rep * { visibility: hidden !important; }
+      body.print-rep #modalRepExt, body.print-rep #modalRepExt * { visibility: visible !important; }
+      body.print-rep #modalRepExt { position: absolute !important; left: 0; top: 0; width: 100% !important; background: #fff !important; padding: 0 !important; }
+      body.print-rep .no-print { display: none !important; }
+      body.print-rep #excelSheetBody { border: none !important; box-shadow: none !important; max-height: none !important; overflow: visible !important; }
+    }
+    .excel-table { width: 100%; border-collapse: collapse; font-size: 12px; background: #fff; color: #111827; margin-bottom: 14px; }
+    .excel-table th { background: #064e3b; color: #fff; padding: 7px 8px; border: 1px solid #cbd5e1; text-align: left; font-weight: 700; }
+    .excel-table td { padding: 6px 8px; border: 1px solid #cbd5e1; }
+    .excel-table tr:nth-child(even) td { background: #f8fafc; }
+    .excel-total-row td { background: #fef3c7 !important; font-weight: 800; border-top: 2px solid #064e3b; color: #111827 !important; }
+    .quick-gan-btn { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-main); font-size: 12px; font-weight: 700; cursor: pointer; }
+    .quick-gan-btn:hover { background: var(--accent); color: #fff; }
+  `;
+  document.head.appendChild(st);
+
+  const hdr = document.querySelector(".header-controls");
+  if (hdr && !document.getElementById("extBinInp")) {
+    const d = document.createElement("div");
+    d.style.cssText = "background:var(--bg-body);padding:6px 10px;border-radius:8px;border:1px solid var(--border-color);display:flex;align-items:center;gap:6px;";
+    d.innerHTML = `<strong style="font-size:12px;color:#d97706;">Binance Bs:</strong><input type="number" id="extBinInp" step="0.01" value="${CFG_EXT.binance}" style="width:76px;border:none;background:transparent;font-weight:700;color:#d97706;font-size:14px;" onchange="CFG_EXT.binance=this.value;actualizarTodoExt()">`;
+    hdr.insertBefore(d, hdr.firstChild);
+  }
+
+  const cfg = document.querySelector("#sec-configuracion .form-grid");
+  if (cfg && !document.getElementById("extCfgGan")) {
+    cfg.insertAdjacentHTML("beforeend", `
+      <div class="form-group">
+        <label>% Ganancia Sugerida</label>
+        <input type="number" id="extCfgGan" class="form-control" value="${CFG_EXT.ganancia}" onchange="CFG_EXT.ganancia=this.value;actualizarTodoExt()">
+        <div style="display:flex;gap:4px;margin-top:4px;">
+          <button type="button" class="quick-gan-btn" onclick="setGananciaExt(30)">30%</button>
+          <button type="button" class="quick-gan-btn" onclick="setGananciaExt(50)">50%</button>
+          <button type="button" class="quick-gan-btn" onclick="setGananciaExt(100)">100%</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Comisión Cashea (Auto / Manual)</label>
+        <select id="extCfgCasheaModo" class="form-control" onchange="cambiarModoCasheaCfg()">
+          <option value="AUTO_8" ${CFG_EXT.casheaModo==='AUTO_8'?'selected':''}>Automático Online / App (8%)</option>
+          <option value="AUTO_4" ${CFG_EXT.casheaModo==='AUTO_4'?'selected':''}>Automático Tienda Física (4%)</option>
+          <option value="AUTO_2" ${CFG_EXT.casheaModo==='AUTO_2'?'selected':''}>Automático Promoción (2%)</option>
+          <option value="MANUAL" ${CFG_EXT.casheaModo==='MANUAL'?'selected':''}>Manual (% Personalizado)</option>
+        </select>
+      </div>
+      <div class="form-group" id="extBoxCasheaManual" style="display:${CFG_EXT.casheaModo==='MANUAL'?'flex':'none'};">
+        <label>% Cashea Manual</label>
+        <input type="number" id="extCfgCasheaManual" class="form-control" step="0.1" value="${CFG_EXT.casheaManual}" onchange="CFG_EXT.casheaManual=this.value;sincronizarCasheaCfg()">
+      </div>
+      <div class="form-group">
+        <label>Inicial Niveles Cashea</label>
+        <select id="extCfgNivelModo" class="form-control" onchange="cambiarModoNivelCfg()">
+          <option value="AUTO" ${CFG_EXT.nivelModo==='AUTO'?'selected':''}>Automático (Niveles 1 al 6)</option>
+          <option value="MANUAL" ${CFG_EXT.nivelModo==='MANUAL'?'selected':''}>Manual (% Inicial Fijo)</option>
+        </select>
+      </div>
+      <div class="form-group" id="extBoxNivelManual" style="display:${CFG_EXT.nivelModo==='MANUAL'?'flex':'none'};">
+        <label>% Inicial Manual Cashea</label>
+        <input type="number" id="extCfgNivelManual" class="form-control" step="1" value="${CFG_EXT.nivelManual}" onchange="CFG_EXT.nivelManual=this.value;aplicarNivelCasheaPOS()">
+      </div>
+      <div class="form-group">
+        <label>Imprimir Ticket en Caja</label>
+        <select id="extCfgTkt" class="form-control" onchange="CFG_EXT.ticketOn=(this.value==='1')">
+          <option value="0" ${!CFG_EXT.ticketOn?'selected':''}>Deshabilitado (Solo Guardar)</option>
+          <option value="1" ${CFG_EXT.ticketOn?'selected':''}>Habilitado (Mostrar Ticket)</option>
+        </select>
+      </div>
+    `);
+  }
+
+  iniciarModulosExtra();
+});
+
+function setGananciaExt(val) {
+  CFG_EXT.ganancia = val;
+  if (document.getElementById("extCfgGan")) document.getElementById("extCfgGan").value = val;
+  actualizarTodoExt();
+}
+
+function cambiarModoCasheaCfg() {
+  const modo = document.getElementById("extCfgCasheaModo").value;
+  CFG_EXT.casheaModo = modo;
+  document.getElementById("extBoxCasheaManual").style.display = modo === "MANUAL" ? "flex" : "none";
+  sincronizarCasheaCfg();
+}
+
+function sincronizarCasheaCfg() {
+  const porc = CFG_EXT.getPorcCasheaReal();
+  ESTADO_APP.configuracion.Comision_Cashea = porc;
+  const inp = document.getElementById("cfgCasheaComision");
+  if (inp) inp.value = porc;
+  actualizarTodoExt();
+}
+
+function cambiarModoNivelCfg() {
+  const modo = document.getElementById("extCfgNivelModo").value;
+  CFG_EXT.nivelModo = modo;
+  document.getElementById("extBoxNivelManual").style.display = modo === "MANUAL" ? "flex" : "none";
+  aplicarNivelCasheaPOS();
+}
+
+function aplicarNivelCasheaPOS() {
+  const sel = document.getElementById("posCasheaPorcInicial");
+  if (!sel) return;
+  if (CFG_EXT.nivelModo === "MANUAL") {
+    const pm = Number(CFG_EXT.nivelManual || 50);
+    sel.innerHTML = `<option value="${pm}">Manual (${pm}% Inicial)</option>`;
+  } else {
+    sel.innerHTML = `
+      <option value="60">60% (Nivel 1)</option>
+      <option value="50">50% (Nivel 2)</option>
+      <option value="40">40% (Nivel 3)</option>
+      <option value="30">30% (Nivel 4)</option>
+      <option value="25">25% (Nivel 5)</option>
+      <option value="20">20% (Nivel 6)</option>
+    `;
+  }
+  if (typeof recalcularPOS === "function") recalcularPOS();
+}
+
+function obtenerIvaRealApp() {
+  let iva = Number(ESTADO_APP.configuracion.Porcentaje_IVA || 16);
+  if (iva > 30) {
+    iva = 16;
+    ESTADO_APP.configuracion.Porcentaje_IVA = 16;
+    const inpIva = document.getElementById("cfgIva");
+    if (inpIva) inpIva.value = 16;
+    const lblIva = document.getElementById("lblPorcIva");
+    if (lblIva) lblIva.textContent = 16;
+  }
+  return iva;
+}
+
+function actualizarTodoExt() {
+  recalcExt();
+  if (typeof recalcularPOS === "function") recalcularPOS();
+  if (typeof renderDashboard === "function") renderDashboard();
+  if (typeof renderContabilidad === "function") renderContabilidad();
+}
+
+function iniciarModulosExtra() {
+  const origAplicar = window.aplicarDatosEnInterfaz;
+  window.aplicarDatosEnInterfaz = function(esInicio) {
+    if (origAplicar) origAplicar(esInicio);
+    obtenerIvaRealApp();
+    sincronizarCasheaCfg();
+    aplicarNivelCasheaPOS();
+    actualizarTodoExt();
+  };
+
+  const kpiGrid = document.querySelector("#sec-dashboard .kpi-grid");
+  if (kpiGrid && !document.getElementById("kpiGananciaNetaHoy")) {
+    kpiGrid.insertAdjacentHTML("beforeend", `
+      <div class="kpi-card"><h4>Ganancia Libre Hoy</h4><div class="value" id="kpiGananciaNetaHoy" style="color:var(--success);">$0.00</div><small id="kpiGananciaNetaHoyBs" style="color:var(--text-muted);">Bs. 0,00 (Desc. gastos)</small></div>
+      <div class="kpi-card"><h4>Inversión en Inventario</h4><div class="value" id="kpiInversionTotal" style="color:#3b82f6;">$0.00</div><small id="kpiInversionTotalBs" style="color:var(--text-muted);">Capital en prendas</small></div>
+      <div class="kpi-card"><h4>Fondo Reposición Binance</h4><div class="value" id="kpiReposicionBinance" style="color:#d97706;">$0.00</div><small id="kpiReposicionBinanceBs" style="color:var(--text-muted);">Para recomprar USDT</small></div>
+      <div class="kpi-card"><h4>Apartado Cashea + IVA</h4><div class="value" id="kpiApartadoImpuestos" style="color:var(--danger);">$0.00</div><small id="kpiApartadoImpuestosBs" style="color:var(--text-muted);">Compromisos separados</small></div>
+    `);
+  }
+
+  const secMay = document.querySelector("#sec-mayor .card-panel");
+  if (secMay && !document.getElementById("extBarraPorcMayor")) {
+    const infoBar = document.createElement("div");
+    infoBar.id = "extBarraPorcMayor";
+    infoBar.style.cssText = "background:rgba(217,119,6,0.12);border:1px solid #d97706;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:13px;font-weight:600;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;";
+    secMay.insertBefore(infoBar, secMay.children[1]);
+
+    const gridMay = secMay.querySelector(".form-grid");
+    if (gridMay) {
+      gridMay.insertAdjacentHTML("afterbegin", `
+        <div class="form-group"><label>Modalidad de Compra</label><select id="extModalidadCompra" class="form-control" onchange="recalcExt()"><option value="UNIDAD">Por Unidad (Sueltas)</option><option value="DOCENA">Por Docena (x12)</option></select></div>
+        <div class="form-group"><label>Moneda Costo Compra</label><select id="extMonedaCompra" class="form-control" onchange="recalcExt()"><option value="BINANCE_USD">USDT / Binance ($)</option><option value="BINANCE_BS">Bolívares (Tasa Binance)</option></select></div>
+      `);
+    }
+
+    const lblDoc = document.querySelector("label[for='mayDocenas']") || document.getElementById("mayDocenas").previousElementSibling;
+    if (lblDoc) lblDoc.id = "extLblCantidadMayor";
+    const lblBulto = document.getElementById("mayCostoBulto").previousElementSibling;
+    if (lblBulto) lblBulto.id = "extLblCostoMayor";
+
+    const btnMay = document.getElementById("btnRegistrarMayor");
+    if (btnMay) {
+      btnMay.insertAdjacentHTML("beforebegin", `
+        <div id="extDesgloseMayorBox" style="margin-top:14px;padding:12px 14px;border-radius:10px;background:var(--bg-body);border:1px solid var(--border-color);display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;font-size:12.5px;">
+          <div><span style="color:var(--text-muted);">1. Costo Base BCV (1 unid):</span><br><strong id="extMayCostoBcv" style="font-size:14px;">$0.00 / Bs. 0,00</strong></div>
+          <div><span style="color:var(--text-muted);">2. Apartado Cashea + IVA:</span><br><strong id="extMayGastosImp" style="color:#d97706;font-size:14px;">$0.00 / Bs. 0,00</strong></div>
+          <div><span style="color:var(--text-muted);">3. Costo Real Producto:</span><br><strong id="extMayCostoReal" style="color:#3b82f6;font-size:14px;">$0.00 / Bs. 0,00</strong></div>
+          <div><span style="color:var(--text-muted);">4. Ganancia Neta Vendedora:</span><br><strong id="extMayGananciaNeta" style="color:var(--success);font-size:14px;">$0.00 / Bs. 0,00</strong></div>
+        </div>
+      `);
+    }
+
+    document.getElementById("mayDocenas").oninput = recalcExt;
+    document.getElementById("mayCostoBulto").oninput = recalcExt;
+  }
+
+  window.registrarCompraMayor = function(btn) {
+    const mod = document.getElementById("extModalidadCompra")?.value || "DOCENA";
+    const cant = Number(document.getElementById("mayDocenas").value) || 0;
+    const docEq = mod === "UNIDAD" ? (cant / 12) : cant;
+    const bultoBcvReal = Number(document.getElementById("mayCostoBulto").dataset.bcvTotalReal || document.getElementById("mayCostoBulto").value) || 0;
+    const p = {
+      accion: "registrarCompraMayor", codigo_modelo: document.getElementById("mayCodigo").value.trim(),
+      descripcion_prenda: document.getElementById("mayDescripcion").value.trim(), categoria: document.getElementById("mayCategoria").value,
+      cantidad_docenas: docEq, costo_total_bulto_usd: bultoBcvReal.toFixed(2),
+      precio_sugerido_usd: document.getElementById("mayPrecioSugerido").value, proveedor: document.getElementById("mayProveedor").value.trim()
+    };
+    if (!p.codigo_modelo) return mostrarToast("Falta código del modelo.", true);
+    setBotonCargando(btn, true);
+    enviarAlServidor(p, r => {
+      setBotonCargando(btn, false, "➕ Registrar Compra al Mayor");
+      mostrarToast("Compra registrada con precio BCV y ganancia exacta.");
+      cargarDatosServidor(false);
+    }, () => setBotonCargando(btn, false, "➕ Registrar Compra al Mayor"));
+  };
+
+  const origRecalcPOS = window.recalcularPOS;
+  window.recalcularPOS = function() {
+    if (origRecalcPOS) origRecalcPOS();
+    const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(document.getElementById("posProductoSelect")?.value));
+    if (!p) return;
+    const cant = Math.max(1, Number(document.getElementById("posCantidad")?.value) || 1);
+    const tasa = Number(ESTADO_APP.configuracion.Tasa_Dia || 50);
+    const porcCsh = CFG_EXT.getPorcCasheaReal();
+    const porcIva = obtenerIvaRealApp();
+    const costoBase = Number(p.Costo_Unitario_USD || 0) * cant;
+    const precioVenta = Number(p.Precio_Venta_USD || 0) * cant;
+
+    const montoCsh = costoBase * (porcCsh / 100);
+    const montoIva = costoBase * (porcIva / 100);
+    const gananciaLimpia = Math.max(0, precioVenta - costoBase - montoCsh - montoIva);
+
+
+    let boxPosInfo = document.getElementById("extPosDesgloseInterno");
+    const resSubEl = document.getElementById("resSubtotal");
+    if (resSubEl && !boxPosInfo) {
+      resSubEl.parentElement.insertAdjacentHTML("beforeend", `<div id="extPosDesgloseInterno" style="font-size:11.5px;margin-top:4px;color:var(--text-muted);"></div>`);
+      boxPosInfo = document.getElementById("extPosDesgloseInterno");
+    }
+    if (boxPosInfo) {
+      boxPosInfo.innerHTML = `🔒 <strong>Control Interno:</strong> Reposición: $${costoBase.toFixed(2)} | Cashea (${porcCsh}%): $${montoCsh.toFixed(2)} | IVA (${porcIva}%): $${montoIva.toFixed(2)} | <span style="color:var(--success);font-weight:700;">Ganancia Limpia: $${gananciaLimpia.toFixed(2)} (Bs. ${(gananciaLimpia * tasa).toFixed(2)})</span>`;
+    }
+
+    if (document.getElementById("posTipoVenta")?.value === "Cashea") {
+      const pi = Number(document.getElementById("posCasheaPorcInicial")?.value || 60);
+      const tot = Number((document.getElementById("resTotalUsd")?.textContent || "0").replace("$", "")) || 0;
+      const ini = tot * (pi / 100);
+      const cuota = Math.max(0, (tot - ini) / 3);
+      document.getElementById("posCasheaInicialUsd").value = ini.toFixed(2);
+      document.getElementById("posCasheaComisionUsd").value = montoCsh.toFixed(2);
+      if (boxPosInfo) {
+        boxPosInfo.innerHTML += `<br>💳 <strong>Plan Cashea:</strong> Inicial $${ini.toFixed(2)} + <strong>3 cuotas de $${cuota.toFixed(2)}</strong>`;
+      }
+    }
+  };
+
+  window.procesarVenta = function(btn) {
+    const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(document.getElementById("posProductoSelect").value));
+    if (!p) return mostrarToast("Selecciona una prenda.", true);
+    const cant = Math.max(1, Number(document.getElementById("posCantidad").value) || 1);
+    if (cant > Number(p.Stock_Actual)) return mostrarToast("Stock insuficiente.", true);
+
+    const tipo = document.getElementById("posTipoVenta").value;
+    const cliente = document.getElementById("posCliente").value.trim() || "Cliente Mostrador";
+    const cedula = document.getElementById("posCedula").value.trim();
+    const tel = document.getElementById("posTelefono").value.trim();
+    if (tipo === "Credito" && (cliente === "Cliente Mostrador" || !tel)) return mostrarToast("Coloca nombre y teléfono para crédito.", true);
+
+    const ivaOn = document.getElementById("posAplicarIva").value === "SI";
+    const porcIva = obtenerIvaRealApp();
+    const porcCsh = CFG_EXT.getPorcCasheaReal();
+    const tasa = Number(ESTADO_APP.configuracion.Tasa_Dia || 50);
+    const mod = document.getElementById("posModalidadEntrega").value;
+    const envio = mod !== "Tienda" ? (Number(document.getElementById("posCostoEnvio").value) || 0) : 0;
+    const metodoPago = document.getElementById("posMetodoPago").value;
+    const refPago = document.getElementById("posReferencia").value.trim();
+
+    const sub = Number((Number(p.Precio_Venta_USD) * cant).toFixed(2));
+    const ivaExtra = ivaOn ? Number((sub * (porcIva / 100)).toFixed(2)) : 0;
+    const tot = Number((sub + ivaExtra + envio).toFixed(2));
+    const totBs = Number((tot * tasa).toFixed(2));
+
+    const costoBase = Number((Number(p.Costo_Unitario_USD || 0) * cant).toFixed(2));
+    const apartadoCashea = Number((costoBase * (porcCsh / 100)).toFixed(2));
+    const apartadoIva = Number((costoBase * (porcIva / 100)).toFixed(2));
+    const gananciaLimpia = Number(Math.max(0, sub - costoBase - apartadoCashea - apartadoIva).toFixed(2));
+
+
+    let ini = tot, detallePagoExtra = "";
+    if (tipo === "Cashea") {
+      const selCashea = document.getElementById("posCasheaPorcInicial");
+      const etiquetaNivel = selCashea.options[selCashea.selectedIndex]?.text || "";
+      ini = Number(document.getElementById("posCasheaInicialUsd").value) || 0;
+      const restaCashea = Math.max(0, Number((tot - ini).toFixed(2)));
+      const cuotaIndiv = Number((restaCashea / 3).toFixed(2));
+      detallePagoExtra = `\nPlan Cashea: ${etiquetaNivel}\nInicial Pagada (${metodoPago}): $${ini.toFixed(2)}\nResta por Cashea (3 cuotas de $${cuotaIndiv.toFixed(2)}): $${restaCashea.toFixed(2)}`;
+    } else if (tipo === "Credito") {
+      ini = Number(document.getElementById("posCreditoInicial").value) || 0;
+      const restaCred = Math.max(0, Number((tot - ini).toFixed(2)));
+      const venc = document.getElementById("posFechaVenc").value || "Por definir";
+      detallePagoExtra = `\nAbono Inicial (${metodoPago}): $${ini.toFixed(2)}\nSaldo Pendiente: $${restaCred.toFixed(2)}\nVencimiento: ${venc}`;
+    }
+
+    const payload = {
+      accion: "registrarVenta", cliente: cliente, cedula: cedula,
+      telefono_cliente: tel, id_producto: p.ID_Producto, prenda_detalle: `${p.Nombre_Prenda} (${p.Talla}/${p.Color})`,
+      cantidad: cant, subtotal_usd: sub, iva_aplicado_usd: ivaExtra, total_usd: tot, total_bs: totBs,
+      tasa_usada: tasa, tipo_venta: tipo, metodo_pago: metodoPago,
+      referencia_pago: refPago, inicial_cobrada_usd: ini,
+      comision_cashea_usd: apartadoCashea, ganancia_neta_usd: gananciaLimpia,
+      fecha_vencimiento: document.getElementById("posFechaVenc").value,
+      modalidad_entrega: mod, agencia_repartidor: document.getElementById("posAgencia").value.trim(),
+      ciudad_destino: document.getElementById("posCiudadDestino").value.trim(),
+      direccion_envio: document.getElementById("posDireccionEnvio").value.trim(), costo_envio_usd: envio
+    };
+
+    const cfg = ESTADO_APP.configuracion;
+    const ext = ESTADO_WEB_EXTRA.configuracion_extra || {};
+    const fechaNota = new Date().toLocaleString("es-VE");
+    const proxNum = String((Number(ext.Correlativo_Ticket || 0) + 1)).padStart(6, "0");
+    const lineaRazon = ext.Razon_Social ? `${ext.Razon_Social}\n` : "";
+    const lineaRif = ext.RIF ? `RIF: ${ext.RIF}\n` : "";
+    const lineaIg = ext.Instagram ? `IG: ${ext.Instagram}\n` : "";
+    const politicas = ext.Politicas_Ticket ? `\nPOLÍTICAS DE CAMBIO Y GARANTÍA:\n${ext.Politicas_Ticket}\n` : "";
+    const lineaEnvio = envio > 0 ? `Costo Envío: $${envio.toFixed(2)}\n` : "";
+    const lineaRef = refPago ? `Ref. Pago: ${refPago}\n` : "";
+
+    const plantillaTicket =
+`========================================
+*${(cfg.Nombre_Boutique || "ICONIKAS FASHION").toUpperCase()}*
+${lineaRazon}${lineaRif}${cfg.Direccion} - ${cfg.Ciudad}
+Telf: ${cfg.Telefono}
+${lineaIg}========================================
+NOTA DE ENTREGA N°: {{CORRELATIVO}}
+Fecha: ${fechaNota}
+----------------------------------------
+DATOS DEL CLIENTE:
+Nombre: ${cliente}
+${cedula ? "C.I./RIF: " + cedula + "\n" : ""}${tel ? "Telf: " + tel + "\n" : ""}Entrega: ${mod}
+----------------------------------------
+
+DETALLE DE COMPRA:
+${cant}x ${payload.prenda_detalle}
+----------------------------------------
+Subtotal: $${sub.toFixed(2)}
+${ivaOn ? `IVA (${porcIva}%): $${ivaExtra.toFixed(2)}\n` : ""}${lineaEnvio}*TOTAL A PAGAR ($ BCV): $${tot.toFixed(2)}*
+Tasa Oficial BCV: Bs. ${tasa.toFixed(2)}
+*TOTAL EN BOLÍVARES: Bs. ${totBs.toFixed(2)}*
+----------------------------------------
+FORMA DE PAGO: ${tipo.toUpperCase()} (${metodoPago})
+${lineaRef}${detallePagoExtra.trim()}
+----------------------------------------${politicas}========================================
+   ¡Gracias por preferirnos!
+  Este documento no es factura fiscal.
+========================================`;
+
+    ultimoReciboTelefono = tel.replace(/\D/g, "");
+    ultimoReciboTexto = plantillaTicket.replace("{{CORRELATIVO}}", proxNum);
+    ultimoReciboObjeto = {
+      id: "TKT-" + Date.now(), correlativo: proxNum, fecha: fechaNota,
+      cliente: cliente, cedula: cedula, telefono: ultimoReciboTelefono,
+      prenda: `${cant}x ${payload.prenda_detalle}`, total_usd: "$" + tot.toFixed(2),
+      total_bs: "Bs. " + totBs.toFixed(2), tipo_venta: tipo, texto: ultimoReciboTexto
+    };
+
+    document.getElementById("reciboTexto").textContent = ultimoReciboTexto;
+    document.getElementById("reciboDigitalBox").style.display = CFG_EXT.ticketOn ? "block" : "none";
+
+    const rest = Number(p.Stock_Actual) - cant;
+    if (rest <= Number(cfg.Stock_Minimo || 3)) {
+      hablarGoogle(`Venta registrada. Atención, queda poca existencia de ${p.Nombre_Prenda}. Quedan ${rest} unidades.`);
+    } else { hablarGoogle("Venta registrada."); }
+
+    setBotonCargando(btn, true);
+    enviarAlServidor(payload, () => {
+      setBotonCargando(btn, false, "✅ Registrar Venta y Ticket");
+      mostrarToast("Venta guardada con ganancia neta calculada.");
+      cargarDatosServidor(false);
+    }, () => setBotonCargando(btn, false, "✅ Registrar Venta y Ticket"));
+
+    if (typeof guardarTicketEnNubeWeb === "function") guardarTicketEnNubeWeb(plantillaTicket, ultimoReciboObjeto);
+  };
+
+  iniciarGaleriaYContabilidad();
+  actualizarTodoExt();
+}
+
+function recalcExt() {
+  const bcv = Number(ESTADO_APP.configuracion.Tasa_Dia || 50);
+  const bin = CFG_EXT.binance;
+  const iva = obtenerIvaRealApp();
+  const csh = CFG_EXT.getPorcCasheaReal();
+  const gan = CFG_EXT.ganancia;
+
+  const bar = document.getElementById("extBarraPorcMayor");
+  if (bar) {
+    bar.innerHTML = `
+      <span>📊 Fórmula Activa: <strong>Costo BCV + Cashea (${csh}%) + IVA (${iva}%) = Costo Real</strong> → <strong>+${gan}% Ganancia</strong></span>
+      <span>💱 Binance: <strong>Bs.${bin}</strong> | BCV: <strong>Bs.${bcv}</strong></span>
+    `;
+  }
+
+  const mod = document.getElementById("extModalidadCompra")?.value || "UNIDAD";
+  const mon = document.getElementById("extMonedaCompra")?.value || "BINANCE_USD";
+  const cant = Number(document.getElementById("mayDocenas")?.value) || 0;
+  const totalU = mod === "UNIDAD" ? cant : (cant * 12);
+
+  if (document.getElementById("extLblCantidadMayor")) document.getElementById("extLblCantidadMayor").textContent = mod === "UNIDAD" ? "Cantidad Unidades" : "Docenas Compradas";
+  if (document.getElementById("extLblCostoMayor")) document.getElementById("extLblCostoMayor").textContent = mod === "UNIDAD" ? "Costo Total Lote" : "Costo Total Bulto";
+  if (document.getElementById("mayTotalUnidades")) document.getElementById("mayTotalUnidades").value = totalU;
+
+  const costoRaw = Number(document.getElementById("mayCostoBulto")?.value) || 0;
+  const costoTotalBs = mon === "BINANCE_BS" ? costoRaw : (costoRaw * bin);
+  const costoTotalBcv = bcv > 0 ? (costoTotalBs / bcv) : 0;
+  if (document.getElementById("mayCostoBulto")) document.getElementById("mayCostoBulto").dataset.bcvTotalReal = costoTotalBcv.toFixed(2);
+
+  const unitCostoBcv = totalU > 0 ? (costoTotalBcv / totalU) : 0;
+  const gastosImpUnit = unitCostoBcv * ((csh + iva) / 100);
+  const costoRealUnit = unitCostoBcv + gastosImpUnit;
+  const gananciaNetaUnit = costoRealUnit * (gan / 100);
+  const precioPublicoBcv = costoRealUnit + gananciaNetaUnit;
+
+  if (document.getElementById("mayCostoUnitario")) document.getElementById("mayCostoUnitario").value = unitCostoBcv.toFixed(2);
+  if (document.getElementById("mayPrecioSugerido")) document.getElementById("mayPrecioSugerido").value = precioPublicoBcv.toFixed(2);
+
+  if (document.getElementById("extMayCostoBcv")) {
+    document.getElementById("extMayCostoBcv").textContent = `$${unitCostoBcv.toFixed(2)} / Bs. ${(unitCostoBcv * bcv).toFixed(2)}`;
+    document.getElementById("extMayGastosImp").textContent = `$${gastosImpUnit.toFixed(2)} / Bs. ${(gastosImpUnit * bcv).toFixed(2)}`;
+    document.getElementById("extMayCostoReal").textContent = `$${costoRealUnit.toFixed(2)} / Bs. ${(costoRealUnit * bcv).toFixed(2)}`;
+    document.getElementById("extMayGananciaNeta").textContent = `$${gananciaNetaUnit.toFixed(2)} / Bs. ${(gananciaNetaUnit * bcv).toFixed(2)}`;
+  }
+}
+
+function iniciarGaleriaYContabilidad() {
+  const origDash = window.renderDashboard;
+  window.renderDashboard = function() {
+    if (origDash) origDash();
+    const bcv = Number(ESTADO_APP.configuracion.Tasa_Dia || 50);
+    const hoy = new Date().toLocaleDateString("es-VE");
+    const porcCsh = CFG_EXT.getPorcCasheaReal();
+    const porcIva = obtenerIvaRealApp();
+
+    let invStockUsd = 0;
+    ESTADO_APP.inventario.forEach(p => {
+      invStockUsd += Number(p.Costo_Unitario_USD || 0) * Number(p.Stock_Actual || 0);
+    });
+
+    let ganHoy = 0, gasTotal = 0, reposicionTotal = 0, apartadosTotal = 0;
+    ESTADO_APP.ventas.forEach(v => {
+      const sub = Number(v.Subtotal_USD || v.Total_USD || 0);
+      const gan = Number(v.Ganancia_Neta_USD || 0);
+      const csh = Number(v.Comision_Cashea_USD || 0);
+      const costoEst = Math.max(0, (sub - gan) / (1 + ((porcCsh + porcIva) / 100)));
+      const ivaEst = costoEst * (porcIva / 100);
+      reposicionTotal += costoEst;
+      apartadosTotal += (csh + ivaEst);
+      if ((v.Fecha_Hora || "").toString().includes(hoy)) ganHoy += gan;
+    });
+
+    ESTADO_APP.gastos.forEach(g => { gasTotal += Number(g.Monto_USD || 0); });
+    const ganHoyLibre = ganHoy - gasTotal;
+
+    if (document.getElementById("kpiGananciaNetaHoy")) {
+      document.getElementById("kpiGananciaNetaHoy").textContent = "$" + ganHoyLibre.toFixed(2);
+      document.getElementById("kpiGananciaNetaHoyBs").textContent = `Bs. ${(ganHoyLibre * bcv).toFixed(2)} (Ya desc. gastos)`;
+      document.getElementById("kpiInversionTotal").textContent = "$" + invStockUsd.toFixed(2);
+      document.getElementById("kpiInversionTotalBs").textContent = `Bs. ${(invStockUsd * bcv).toFixed(2)} en stock`;
+      document.getElementById("kpiReposicionBinance").textContent = "$" + reposicionTotal.toFixed(2);
+      document.getElementById("kpiReposicionBinanceBs").textContent = `Bs. ${(reposicionTotal * bcv).toFixed(2)} capital`;
+      document.getElementById("kpiApartadoImpuestos").textContent = "$" + apartadosTotal.toFixed(2);
+      document.getElementById("kpiApartadoImpuestosBs").textContent = `Bs. ${(apartadosTotal * bcv).toFixed(2)} Cashea+IVA`;
+    }
+  };
+
+  const origAna = window.renderAnalitica;
+  window.renderAnalitica = function() {
+    if (origAna) origAna();
+    let totalVentas = 0, totalGan = 0, totalGas = 0, totalInv = 0, totalApartados = 0;
+
+    ESTADO_APP.inventario.forEach(p => totalInv += Number(p.Costo_Unitario_USD || 0) * Number(p.Stock_Actual || 0));
+    ESTADO_APP.ventas.forEach(v => {
+      const sub = Number(v.Subtotal_USD || v.Total_USD || 0);
+      const gan = Number(v.Ganancia_Neta_USD || 0);
+      totalVentas += Number(v.Total_USD || 0);
+      totalGan += gan;
+      totalApartados += Math.max(0, sub - gan);
+    });
+    ESTADO_APP.gastos.forEach(g => totalGas += Number(g.Monto_USD || 0));
+    const ganLibre = Math.max(0, totalGan - totalGas);
+
+    const gridAna = document.querySelector("#sec-analitica .form-grid:last-of-type");
+    if (gridAna && !document.getElementById("chartBalanceFinanciero")) {
+      gridAna.insertAdjacentHTML("beforeend", `
+        <div class="card-panel"><div class="card-title"><span>💰 Inversión vs. Ventas vs. Ganancia Libre ($)</span></div><canvas id="chartBalanceFinanciero" width="420" height="240" style="width:100%;"></canvas></div>
+        <div class="card-panel"><div class="card-title"><span>🧾 Desglose: Reposición/Impuestos vs. Gastos vs. Libre ($)</span></div><canvas id="chartDesgloseNeto" width="420" height="240" style="width:100%;"></canvas></div>
+      `);
+    }
+
+    if (typeof dibujarBarrasNativas === "function") {
+      dibujarBarrasNativas("chartBalanceFinanciero", ["Inversión", "Vendido", "Gan. Libre"], [totalInv, totalVentas, ganLibre], "#059669");
+      dibujarBarrasNativas("chartDesgloseNeto", ["Cost+Imp", "Gastos", "Gan. Libre"], [totalApartados, totalGas, ganLibre], "#d97706");
+    }
+  };
+
+  window.renderCatalogo = function() {
+    const grid = document.getElementById("catalogGrid");
+    const txt = (document.getElementById("filtroCatalogoTexto").value || "").toLowerCase();
+    const cat = document.getElementById("filtroCatalogoCat").value;
+    const min = Number(ESTADO_APP.configuracion.Stock_Minimo || 3);
+    grid.innerHTML = "";
+    ESTADO_APP.inventario.filter(p => (cat === "TODOS" || p.Categoria === cat) && `${p.Codigo_Modelo} ${p.Nombre_Prenda} ${p.Talla} ${p.Color}`.toLowerCase().includes(txt)).forEach(p => {
+      const st = Number(p.Stock_Actual || 0);
+      const img = p.Imagen_URL || "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' width='300' height='200'><rect width='300' height='200' fill='%23e5e7eb'/><text x='50%' y='50%' fill='%236b7280' font-family='sans-serif' text-anchor='middle'>SIN FOTO</text></svg>";
+      grid.innerHTML += `<div class="product-card"><img src="${img}" class="product-img"/><div class="product-body"><div><div style="display:flex;justify-content:space-between;"><small>${p.Codigo_Modelo}</small><span class="badge ${st <= min ? 'badge-low' : 'badge-ok'}">Stock: ${st}</span></div><h4>${p.Nombre_Prenda}</h4><p style="font-size:12px;color:var(--text-muted);">Talla: ${p.Talla} | Color: ${p.Color}</p></div><div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;"><strong style="color:var(--primary);font-size:17px;">$${Number(p.Precio_Venta_USD).toFixed(2)}</strong><div style="display:flex;gap:4px;flex-wrap:wrap;"><button class="btn btn-sm btn-primary" onclick="document.getElementById('posProductoSelect').value='${p.ID_Producto}';recalcularPOS();navegar('pos',document.querySelectorAll('.nav-item')[1])">Vender</button><button class="btn btn-sm btn-accent" onclick="editarPrendaEnFormulario('${p.ID_Producto}')">Actualizar</button><button class="btn btn-sm btn-danger" onclick="eliminarRegistroNube('inventario','${p.ID_Producto}')">🗑️</button></div></div></div></div>`;
+    });
+  };
+
+  window.editarPrendaEnFormulario = function(id) {
+    const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(id));
+    if (!p) return;
+    document.getElementById("prodCodigo").value = p.Codigo_Modelo;
+    document.getElementById("prodCodigo").dataset.editId = p.ID_Producto;
+    document.getElementById("prodNombre").value = p.Nombre_Prenda;
+    document.getElementById("prodCategoria").value = p.Categoria;
+    document.getElementById("prodTalla").value = p.Talla;
+    document.getElementById("prodColor").value = p.Color;
+    document.getElementById("prodCosto").value = p.Costo_Unitario_USD;
+    document.getElementById("prodPrecio").value = p.Precio_Venta_USD;
+    document.getElementById("prodStock").value = p.Stock_Actual;
+    document.getElementById("btnGuardarProducto").textContent = "🔄 Actualizar Este Modelo";
+    document.getElementById("sec-catalogo").scrollIntoView({ behavior: "smooth" });
+    mostrarToast("Editando modelo " + p.Codigo_Modelo + ". Cambia los datos y pulsa Actualizar.");
+  };
+
+  const origGuardarProd = window.guardarProducto;
+  window.guardarProducto = function(btn) {
+    const editId = document.getElementById("prodCodigo").dataset.editId;
+    const fileInp = document.getElementById("prodFotoFile");
+    if (editId && (!fileInp.files || !fileInp.files.length)) {
+      setBotonCargando(btn, true);
+      fetch(URL_SCRIPT_MANTENIMIENTO, {
+        method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          accion: "actualizarProductoDirecto", id_producto: editId,
+          codigo_modelo: document.getElementById("prodCodigo").value.trim(),
+          nombre_prenda: document.getElementById("prodNombre").value.trim(),
+          categoria: document.getElementById("prodCategoria").value,
+          talla: document.getElementById("prodTalla").value.trim(),
+          color: document.getElementById("prodColor").value.trim(),
+          costo_unitario_usd: document.getElementById("prodCosto").value || 0,
+          precio_venta_usd: document.getElementById("prodPrecio").value || 0,
+          stock_actual: document.getElementById("prodStock").value || 0
+        })
+
+      }).then(() => {
+        delete document.getElementById("prodCodigo").dataset.editId;
+        setBotonCargando(btn, false, "💾 Guardar Prenda");
+        mostrarToast("Modelo actualizado sin duplicar.");
+        cargarDatosServidor(false);
+      });
+    } else {
+      if (editId) { eliminarRegistroNube("inventario", editId, true); delete document.getElementById("prodCodigo").dataset.editId; }
+      origGuardarProd(btn);
+      btn.textContent = "💾 Guardar Prenda";
+    }
+  };
+
+  window.renderComprasMayor = function() {
+    const tb = document.getElementById("tablaComprasMayor"); tb.innerHTML = "";
+    ESTADO_APP.compras_mayor.slice().reverse().forEach(c => {
+      tb.innerHTML += `<tr><td>${c.Fecha}</td><td><strong>${c.Codigo_Modelo}</strong></td><td>${c.Descripcion_Prenda}</td><td>${c.Cantidad_Docenas}</td><td>${c.Total_Unidades}</td><td>$${Number(c.Costo_Total_Bulto_USD).toFixed(2)}</td><td>$${Number(c.Costo_Por_Unidad_USD).toFixed(2)}</td><td>${c.Proveedor} <button class="btn btn-danger btn-sm" onclick="eliminarRegistroNube('compras_mayor','${c.ID_Compra}')">🗑️</button></td></tr>`;
+    });
+  };
+
+  const origCont = window.renderContabilidad;
+  window.renderContabilidad = function() {
+    if (origCont) origCont();
+    const tb = document.getElementById("tablaLibroVentas"); tb.innerHTML = "";
+    ESTADO_APP.ventas.slice().reverse().forEach(v => {
+      tb.innerHTML += `<tr><td>${v.ID_Venta}<br><small>${v.Fecha_Hora}</small></td><td>${v.Cliente}</td><td>${v.Prenda_Detalle}</td><td>${v.Cantidad}</td><td>$${Number(v.Total_USD).toFixed(2)}</td><td>${v.Tipo_Venta} (${v.Metodo_Pago || ''})</td><td>$${Number(v.Comision_Cashea_USD || 0).toFixed(2)}</td><td style="color:var(--success);font-weight:700;">$${Number(v.Ganancia_Neta_USD || 0).toFixed(2)} <button class="btn btn-danger btn-sm" onclick="eliminarRegistroNube('ventas','${v.ID_Venta}')">🗑️</button></td></tr>`;
+    });
+  };
+
+  const contTitle = document.querySelector("#sec-contabilidad .card-title");
+  if (contTitle && !document.getElementById("btnAbrirRepExt")) {
+    contTitle.insertAdjacentHTML("beforeend", `<button id="btnAbrirRepExt" class="btn btn-primary btn-sm" onclick="abrirModalReporteContable()">📗 Hoja Excel Contable / Imprimir / PDF</button>`);
+  }
+
+  if (!document.getElementById("modalRepExt")) {
+    document.body.insertAdjacentHTML("beforeend", `
+      <div id="modalRepExt" class="glass-overlay">
+        <div class="floating-modal-box" style="max-width:1050px;width:96%;position:relative;">
+          <button class="btn btn-danger btn-sm no-print" onclick="document.getElementById('modalRepExt').classList.remove('active')" style="position:absolute;top:14px;right:14px;font-size:15px;padding:5px 11px;border-radius:8px;z-index:10;" title="Cerrar">✖</button>
+          <div class="card-title no-print" style="margin-bottom:4px;padding-right:42px;">
+            <span>📗 Hoja de Control Contable y Financiero (Modo Excel)</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <select id="selPeriodoRepExt" class="form-control" style="padding:5px 10px;" onchange="generarTextoReporteExt()">
+                <option value="HOY">Hoy (Diario)</option>
+                <option value="SEMANA">Últimos 7 Días (Semanal)</option>
+                <option value="QUINCENA">Últimos 15 Días (Quincenal)</option>
+                <option value="MES" selected>Mes Completo / Todo el Historial</option>
+              </select>
+              <button class="btn btn-outline btn-sm" onclick="copiarReporteExt()">📋 Copiar</button>
+              <button class="btn btn-success btn-sm" onclick="descargarExcelContable()">📥 Guardar Excel (.xls)</button>
+              <button class="btn btn-accent btn-sm" onclick="imprimirReporteExt()">📄 Guardar PDF</button>
+              <button class="btn btn-primary btn-sm" onclick="imprimirReporteExt()">🖨️ Imprimir</button>
+            </div>
+          </div>
+          <div id="excelSheetBody" style="overflow-y:auto;max-height:74vh;background:#ffffff;color:#111827;padding:18px;border-radius:10px;border:1px solid #cbd5e1;"></div>
+        </div>
+      </div>
+    `);
+  }
+}
+
+function eliminarRegistroNube(tabla, id, silencioso = false) {
+  if (!silencioso && !confirm("¿Eliminar este registro permanentemente de la base de datos?")) return;
+  fetch(URL_SCRIPT_MANTENIMIENTO, {
+    method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ accion: "eliminarFilaPorId", tabla: tabla, id: id })
+  }).then(() => { if (!silencioso) { mostrarToast("Eliminado de la base de datos."); cargarDatosServidor(false); } });
+}
+
+function generarTextoReporteExt() {
+  const cfg = ESTADO_APP.configuracion || {};
+  const ext = ESTADO_WEB_EXTRA.configuracion_extra || {};
+  const bcv = Number(cfg.Tasa_Dia || 50);
+  const bin = CFG_EXT.binance;
+  const porcCsh = CFG_EXT.getPorcCasheaReal();
+  const porcIva = obtenerIvaRealApp();
+  const porcGan = CFG_EXT.ganancia;
+  const periodo = document.getElementById("selPeriodoRepExt")?.value || "MES";
+  const hoyStr = new Date().toLocaleDateString("es-VE");
+
+  let vHoy = 0, vSem = 0, vQuin = 0, vMes = 0;
+  let ingTotal = 0, costoRepTotal = 0, cshTotal = 0, ivaTotal = 0, ganBrutaTotal = 0;
+  let efecUsd = 0, bsDigital = 0, casheaPorLiquidar = 0, credPorCobrar = 0;
+  let invStockTotal = 0;
+
+  ESTADO_APP.inventario.forEach(p => { invStockTotal += Number(p.Costo_Unitario_USD || 0) * Number(p.Stock_Actual || 0); });
+  ESTADO_APP.creditos.forEach(c => { credPorCobrar += Number(c.Saldo_Pendiente_USD || 0); });
+
+  let filasVentasHtml = "";
+  ESTADO_APP.ventas.forEach(v => {
+    const tot = Number(v.Total_USD || 0);
+    const sub = Number(v.Subtotal_USD || tot);
+    const gan = Number(v.Ganancia_Neta_USD || 0);
+    const csh = Number(v.Comision_Cashea_USD || 0);
+    const ini = Number(v.Inicial_Cobrada_USD || tot);
+    const costoBase = Math.max(0, (sub - gan) / (1 + ((porcCsh + porcIva) / 100)));
+    const ivaIndiv = costoBase * (porcIva / 100);
+
+    if ((v.Fecha_Hora || "").toString().includes(hoyStr)) vHoy += tot;
+    vSem += tot; vQuin += tot; vMes += tot;
+
+    ingTotal += tot;
+    costoRepTotal += costoBase;
+    cshTotal += csh;
+    ivaTotal += ivaIndiv;
+    ganBrutaTotal += gan;
+
+    if ((v.Metodo_Pago || "").includes("Efectivo USD")) efecUsd += ini; else bsDigital += ini;
+    if (v.Tipo_Venta === "Cashea") casheaPorLiquidar += Math.max(0, tot - ini);
+
+    filasVentasHtml += `
+      <tr>
+        <td>${v.Fecha_Hora || ""}</td>
+        <td>${v.Cliente || ""}</td>
+        <td>${v.Prenda_Detalle || ""} (x${v.Cantidad || 1})</td>
+        <td>${v.Tipo_Venta || ""} / ${v.Metodo_Pago || ""}</td>
+
+        <td>$${tot.toFixed(2)}<br><small>Bs. ${(tot * bcv).toFixed(2)}</small></td>
+        <td>$${costoBase.toFixed(2)}</td>
+        <td>$${csh.toFixed(2)}</td>
+        <td>$${ivaIndiv.toFixed(2)}</td>
+        <td style="color:#047857;font-weight:700;">$${gan.toFixed(2)}<br><small>Bs. ${(gan * bcv).toFixed(2)}</small></td>
+      </tr>
+    `;
+  });
+
+  let gasTotal = 0, filasGastosHtml = "";
+  ESTADO_APP.gastos.forEach(g => {
+    const m = Number(g.Monto_USD || 0);
+    gasTotal += m;
+    filasGastosHtml += `
+      <tr>
+        <td>${g.Fecha || ""}</td>
+        <td><strong>${g.Concepto || ""}</strong></td>
+        <td>${g.Metodo_Pago || ""}</td>
+        <td>${g.Observacion || "Sin observación"}</td>
+        <td style="color:#dc2626;font-weight:700;">-$${m.toFixed(2)} (Bs. ${(m * bcv).toFixed(2)})</td>
+      </tr>
+    `;
+  });
+
+  const ganLibreFinal = ganBrutaTotal - gasTotal;
+  const cont = document.getElementById("excelSheetBody");
+  if (!cont) return;
+
+  cont.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #064e3b;padding-bottom:10px;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+      <div>
+        <h2 style="margin:0;color:#064e3b;font-size:18px;">${(cfg.Nombre_Boutique || "ICONIKAS FASHION").toUpperCase()} — REPORTE CONTABLE EXCEL</h2>
+        <div style="font-size:12px;color:#475569;">${ext.Razon_Social || ""} ${ext.RIF ? "| RIF: " + ext.RIF : ""} | ${cfg.Direccion || ""}</div>
+      </div>
+      <div style="text-align:right;font-size:12px;">
+        <strong>Fecha Emisión:</strong> ${new Date().toLocaleString("es-VE")}<br>
+        <strong>Tasa BCV:</strong> Bs. ${bcv.toFixed(2)} | <strong>Tasa Binance:</strong> Bs. ${bin.toFixed(2)}<br>
+        <strong>Porcentajes Activos:</strong> Cashea ${porcCsh}% | IVA ${porcIva}% | Ganancia ${porcGan}%
+      </div>
+    </div>
+
+    <h4 style="margin:8px 0 6px;color:#064e3b;">1. RESUMEN DE VENTAS POR PERÍODO (DÓLARES BCV Y BOLÍVARES)</h4>
+    <table class="excel-table">
+      <thead><tr><th>Vendido Hoy (Diario)</th><th>Últimos 7 Días (Semanal)</th><th>Últimos 15 Días (Quincenal)</th><th>Mes Completo / Acumulado</th><th>Inversión Capital en Stock</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>$${vHoy.toFixed(2)}</strong><br>Bs. ${(vHoy * bcv).toFixed(2)}</td>
+          <td><strong>$${vSem.toFixed(2)}</strong><br>Bs. ${(vSem * bcv).toFixed(2)}</td>
+          <td><strong>$${vQuin.toFixed(2)}</strong><br>Bs. ${(vQuin * bcv).toFixed(2)}</td>
+          <td><strong>$${vMes.toFixed(2)}</strong><br>Bs. ${(vMes * bcv).toFixed(2)}</td>
+          <td style="color:#1d4ed8;"><strong>$${invStockTotal.toFixed(2)}</strong><br>Bs. ${(invStockTotal * bcv).toFixed(2)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+
+    <h4 style="margin:12px 0 6px;color:#064e3b;">2. DESGLOSE INDIVIDUAL DE VENTAS, IMPUESTOS Y GANANCIA VENDEDORA (${periodo})</h4>
+    <table class="excel-table">
+      <thead>
+        <tr>
+          <th>Fecha/Hora</th><th>Cliente</th><th>Prenda</th><th>Pago</th>
+          <th>Total Cobrado</th><th>Fondo Reposición</th><th>Cashea (${porcCsh}%)</th><th>IVA (${porcIva}%)</th><th>Ganancia Vendedora</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${filasVentasHtml || `<tr><td colspan="9" style="text-align:center;">Sin ventas registradas en este período.</td></tr>`}
+        <tr class="excel-total-row">
+          <td colspan="4">TOTALES ACUMULADOS DE VENTAS</td>
+          <td>$${ingTotal.toFixed(2)}<br>Bs. ${(ingTotal * bcv).toFixed(2)}</td>
+          <td>$${costoRepTotal.toFixed(2)}</td>
+          <td>$${cshTotal.toFixed(2)}</td>
+          <td>$${ivaTotal.toFixed(2)}</td>
+          <td>$${ganBrutaTotal.toFixed(2)}<br>Bs. ${(ganBrutaTotal * bcv).toFixed(2)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h4 style="margin:12px 0 6px;color:#991b1b;">3. GASTOS INTERNOS OPERATIVOS Y OBSERVACIONES</h4>
+    <table class="excel-table">
+      <thead><tr><th>Fecha</th><th>Concepto del Gasto</th><th>Método</th><th>Observación / Detalle de Compra</th><th>Monto Descontado</th></tr></thead>
+      <tbody>
+        ${filasGastosHtml || `<tr><td colspan="5" style="text-align:center;">No hay gastos operativos registrados.</td></tr>`}
+        <tr class="excel-total-row">
+          <td colspan="4">TOTAL GASTOS INTERNOS DESCONTADOS</td>
+          <td style="color:#dc2626;">-$${gasTotal.toFixed(2)} (Bs. ${(gasTotal * bcv).toFixed(2)})</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h4 style="margin:12px 0 6px;color:#064e3b;">4. BALANCE FINAL DE CAJA Y GANANCIA LIBRE REAL DE LA DUEÑA</h4>
+    <table class="excel-table">
+      <thead><tr><th>Efectivo Divisas ($)</th><th>Bolívares Banco/Móvil</th><th>Por Liquidar Cashea</th><th>Cuentas por Cobrar</th><th>GANANCIA LIBRE FINAL (Ventas - Costos - Impuestos - Gastos)</th></tr></thead>
+      <tbody>
+        <tr class="excel-total-row">
+          <td>$${efecUsd.toFixed(2)}</td>
+          <td>$${bsDigital.toFixed(2)} (Bs. ${(bsDigital * bcv).toFixed(2)})</td>
+          <td>$${casheaPorLiquidar.toFixed(2)}</td>
+          <td>$${credPorCobrar.toFixed(2)}</td>
+          <td style="background:#dcfce7 !important;color:#065f46 !important;font-size:14px;">$${ganLibreFinal.toFixed(2)} / Bs. ${(ganLibreFinal * bcv).toFixed(2)}</td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+}
+
+function abrirModalReporteContable() {
+  generarTextoReporteExt();
+  document.getElementById("modalRepExt").classList.add("active");
+}
+
+function copiarReporteExt() {
+  const el = document.getElementById("excelSheetBody");
+  if (!el) return;
+  navigator.clipboard.writeText(el.innerText);
+  mostrarToast("Tabla contable copiada lista para pegar en Excel o WhatsApp.");
+}
+
+function descargarExcelContable() {
+  const el = document.getElementById("excelSheetBody");
+  if (!el) return;
+  const htmlExcel = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://w3.org"><head><meta charset="utf-8"><style>table{border-collapse:collapse;}th{background:#064e3b;color:#ffffff;border:1px solid #000;padding:6px;}td{border:1px solid #000;padding:5px;}</style></head><body>${el.innerHTML}</body></html>`;
+  const blob = new Blob([htmlExcel], { type: "application/vnd.ms-excel;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `Contabilidad_Iconikas_${new Date().toISOString().slice(0, 10)}.xls`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  mostrarToast("Archivo Excel (.xls) descargado en tu equipo.");
+}
+
+function imprimirReporteExt() {
+  document.body.classList.add("print-rep");
+  window.print();
+  setTimeout(() => document.body.classList.remove("print-rep"), 600);
+}
+
+
+
   </script>
 </body>
 </html>
