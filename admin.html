@@ -2949,6 +2949,338 @@ function guardarGaleriaExtraEnNube(codigoModelo, nuevasUrls, idProd) {
 
 
 
+/* === CONEXIÓN INDEPENDIENTE APPS SCRIPT CARRUSEL === */
+const URL_APPS_SCRIPT_CARRUSEL = "https://script.google.com/macros/s/AKfycbxMVoSOlxN0u1JcMTuVVffScP-MPrgGfw5FcH0EzGl2y36khjXRcFwtRxLK0TPz2uZDhA/exec";
+let LISTA_CARRUSEL_NUBE = [];
+
+async function cargarCarruselDesdeNube() {
+  if (!URL_APPS_SCRIPT_CARRUSEL || URL_APPS_SCRIPT_CARRUSEL.includes("PEGA_AQUI")) return;
+  try {
+    const sep = URL_APPS_SCRIPT_CARRUSEL.includes("?") ? "&" : "?";
+    const r = await fetch(URL_APPS_SCRIPT_CARRUSEL + sep + "api=1", { method: "GET", redirect: "follow" });
+    const res = await r.json();
+    if (res && res.status === "success" && Array.isArray(res.carrusel)) {
+      LISTA_CARRUSEL_NUBE = res.carrusel;
+      if (typeof renderCatalogo === "function") renderCatalogo();
+    }
+  } catch (e) { console.error("Error cargando carrusel nube:", e); }
+}
+
+window.obtenerListaFotosProducto = function(p) {
+  const lista = [];
+  if (p.Imagen_URL) {
+    p.Imagen_URL.toString().split("|").map(u => u.trim()).filter(Boolean).forEach(u => {
+      if (!lista.includes(u)) lista.push(u);
+    });
+  }
+  const regNube = LISTA_CARRUSEL_NUBE.find(
+    x => (p.ID_Producto && String(x.ID_Producto) === String(p.ID_Producto)) || String(x.Codigo_Modelo) === String(p.Codigo_Modelo)
+  );
+  if (regNube && regNube.Galeria_URLs) {
+    regNube.Galeria_URLs.toString().split("|").map(u => u.trim()).filter(Boolean).forEach(u => {
+      if (!lista.includes(u)) lista.push(u);
+    });
+  }
+  const localMap = obtenerMapaGaleriasLocal();
+  const locArr = localMap[String(p.ID_Producto)] || localMap[String(p.Codigo_Modelo)] || [];
+  locArr.forEach(u => { if (u && u.startsWith("http") && !lista.includes(u)) lista.push(u); });
+  return lista;
+};
+
+window.subirMultiplesFotosNuevas = function(archivos, callbackFinal) {
+  const urls = [];
+  let idx = 0;
+  function procesarSiguiente() {
+    if (idx >= archivos.length) return callbackFinal(urls);
+    const f = archivos[idx++];
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      try {
+        const resp = await fetch(URL_APPS_SCRIPT_CARRUSEL, {
+          method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ accion: "subirImagenExtra", imagen_base64: e.target.result, imagen_nombre: f.name }),
+          redirect: "follow"
+        });
+        const data = await resp.json();
+        if (data && data.url) urls.push(data.url);
+      } catch (err) { console.error(err); }
+      procesarSiguiente();
+    };
+    reader.readAsDataURL(f);
+  }
+  procesarSiguiente();
+};
+
+window.guardarGaleriaExtraEnNube = function(codigoModelo, nuevasUrls, idProd) {
+  const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(idProd) || String(x.Codigo_Modelo) === String(codigoModelo));
+  const fotosPrevias = p ? obtenerListaFotosProducto(p) : [];
+  const combinadas = [...new Set([...fotosPrevias, ...nuevasUrls])];
+  const mapa = obtenerMapaGaleriasLocal();
+  mapa[String(idProd || codigoModelo)] = combinadas;
+  localStorage.setItem("boutique_galerias_extra", JSON.stringify(mapa));
+  fetch(URL_APPS_SCRIPT_CARRUSEL, {
+    method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ accion: "guardarGaleriaModelo", codigo_modelo: String(codigoModelo), id_producto: String(idProd || ""), urls: combinadas.join("|") }),
+    redirect: "follow"
+  }).then(() => cargarCarruselDesdeNube()).catch(() => {});
+};
+
+window.addEventListener("DOMContentLoaded", () => {
+  setTimeout(cargarCarruselDesdeNube, 700);
+});
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* === CONTAINER FLOTANTE CARRUSEL V3 (CAPTURA INMEDIATA EN MEMORIA) === */
+window.URL_CARRUSEL_OFICIAL = "https://script.google.com/macros/s/AKfycbxMVoSOlxN0u1JcMTuVVffScP-MPrgGfw5FcH0EzGl2y36khjXRcFwtRxLK0TPz2uZDhA/exec";
+window.PROD_FOTOS_SEL = null;
+window.FOTOS_LISTAS_MEMORIA = [];
+
+(function crearContainerFotosV3() {
+  const viejo = document.getElementById("modalSubidaFotosOverlay");
+  if (viejo) viejo.remove();
+  document.body.insertAdjacentHTML("beforeend", `
+    <div id="modalSubidaFotosOverlay" class="glass-overlay">
+      <div class="floating-modal-box" style="max-width:440px;">
+        <div class="card-title" style="margin-bottom:4px;">
+          <span>📷 Agregar Fotos al Carrusel</span>
+          <button type="button" class="btn btn-outline btn-sm" onclick="cerrarContainerFotosV3()">✖</button>
+        </div>
+        <div id="lblModeloSubidaFotos" style="font-size:13.5px;font-weight:700;color:var(--primary);"></div>
+        <div class="form-group" style="margin-top:8px;">
+          <label>Selecciona una o varias fotos (PC o Galería Móvil):</label>
+          <input type="file" id="inputModalFotosCarrusel" accept="image/*" multiple class="form-control" onchange="capturarFotosAlInstanteV3(this)" />
+        </div>
+        <div id="estadoConteoFotosModal" style="font-size:12.5px;color:var(--text-muted);padding:6px 0;">Ninguna foto seleccionada aún.</div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+          <button type="button" class="btn btn-outline" onclick="cerrarContainerFotosV3()">Cancelar</button>
+          <button type="button" id="btnConfirmarSubidaFotos" class="btn btn-success" onclick="ejecutarSubidaFotosV3(this)">✅ Confirmar y Guardar Fotos</button>
+        </div>
+      </div>
+    </div>
+  `);
+})();
+
+window.agregarFotosExtraProducto = function(idProd) {
+  const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(idProd));
+  if (!p) return;
+  window.PROD_FOTOS_SEL = p;
+  window.FOTOS_LISTAS_MEMORIA = [];
+  document.getElementById("lblModeloSubidaFotos").textContent = `Modelo: ${p.Codigo_Modelo} — ${p.Nombre_Prenda}`;
+  document.getElementById("inputModalFotosCarrusel").value = "";
+  document.getElementById("estadoConteoFotosModal").textContent = "Ninguna foto seleccionada aún.";
+  document.getElementById("modalSubidaFotosOverlay").classList.add("active");
+};
+
+function cerrarContainerFotosV3() {
+  document.getElementById("modalSubidaFotosOverlay").classList.remove("active");
+  window.PROD_FOTOS_SEL = null;
+  window.FOTOS_LISTAS_MEMORIA = [];
+}
+
+
+function capturarFotosAlInstanteV3(input) {
+  const files = Array.from(input.files || []);
+  const lbl = document.getElementById("estadoConteoFotosModal");
+  if (!files.length) return;
+  lbl.innerHTML = `⏳ Preparando ${files.length} foto(s)...`;
+  files.forEach((archivo, idx) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 900;
+        let w = img.width, h = img.height;
+        if (w > max || h > max) {
+          if (w > h) { h = Math.round(h * (max / w)); w = max; }
+          else { w = Math.round(w * (max / h)); h = max; }
+        }
+        const c = document.createElement("canvas");
+        c.width = w; c.height = h;
+        c.getContext("2d").drawImage(img, 0, 0, w, h);
+        window.FOTOS_LISTAS_MEMORIA.push(c.toDataURL("image/jpeg", 0.8));
+        lbl.innerHTML = `✅ <strong>${window.FOTOS_LISTAS_MEMORIA.length} foto(s) lista(s)</strong> en memoria. Pulsa Confirmar.`;
+      };
+      img.onerror = () => { window.FOTOS_LISTAS_MEMORIA.push(e.target.result); };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(archivo);
+  });
+}
+
+async function ejecutarSubidaFotosV3(btn) {
+  const prod = window.PROD_FOTOS_SEL;
+  if (!prod) return;
+  const listaB64 = window.FOTOS_LISTAS_MEMORIA || [];
+  if (!listaB64.length) return mostrarToast("Selecciona al menos una foto primero.", true);
+  const urlScript = window.URL_CARRUSEL_OFICIAL;
+  if (!urlScript || urlScript.includes("PEGA_AQUI")) return mostrarToast("Pega tu URL en URL_CARRUSEL_OFICIAL.", true);
+
+  const lbl = document.getElementById("estadoConteoFotosModal");
+  btn.disabled = true;
+  const urlsSubidas = [];
+
+  for (let i = 0; i < listaB64.length; i++) {
+    lbl.innerHTML = `⏳ Subiendo foto <strong>${i + 1} de ${listaB64.length}</strong> a Google Drive...`;
+    try {
+      const r = await fetch(urlScript, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ accion: "subirImagenExtra", imagen_base64: listaB64[i], imagen_nombre: `img_${Date.now()}_${i}.jpg` }), redirect: "follow" });
+      const d = await r.json();
+      if (d && d.url) urlsSubidas.push(d.url);
+    } catch (err) { console.error("Error subiendo:", err); }
+  }
+
+  if (!urlsSubidas.length) { btn.disabled = false; return mostrarToast("No se pudo subir la foto. Verifica permisos del script.", true); }
+
+  lbl.innerHTML = `💾 Guardando enlaces en Google Sheets...`;
+  const previas = typeof obtenerListaFotosProducto === "function" ? obtenerListaFotosProducto(prod) : (prod.Imagen_URL ? [prod.Imagen_URL] : []);
+  const todas = [...new Set([...previas, ...urlsSubidas])];
+  await fetch(urlScript, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ accion: "guardarGaleriaModelo", codigo_modelo: String(prod.Codigo_Modelo), id_producto: String(prod.ID_Producto), urls: todas.join("|") }), redirect: "follow" }).catch(() => {});
+
+  const idxReg = LISTA_CARRUSEL_NUBE.findIndex(x => String(x.ID_Producto) === String(prod.ID_Producto) || String(x.Codigo_Modelo) === String(prod.Codigo_Modelo));
+  if (idxReg >= 0) LISTA_CARRUSEL_NUBE[idxReg].Galeria_URLs = todas.join("|");
+  else LISTA_CARRUSEL_NUBE.push({ Codigo_Modelo: String(prod.Codigo_Modelo), ID_Producto: String(prod.ID_Producto), Galeria_URLs: todas.join("|") });
+
+  btn.disabled = false;
+  cerrarContainerFotosV3();
+  if (typeof renderCatalogoCarruselFinal === "function") renderCatalogoCarruselFinal();
+  else if (typeof renderCatalogo === "function") renderCatalogo();
+  mostrarToast(`✅ ¡${urlsSubidas.length} foto(s) agregadas al carrusel!`);
+}
+
+
+
+
+
+
+/* === GESTOR DE ACTUALIZAR Y ELIMINAR FOTOS DEL CARRUSEL === */
+(function agregarGestorMiniaturasCarrusel() {
+  const box = document.querySelector("#modalSubidaFotosOverlay .floating-modal-box");
+  if (box && !document.getElementById("galeriaMiniaturasCarrusel")) {
+    const lblMod = document.getElementById("lblModeloSubidaFotos");
+    lblMod.insertAdjacentHTML("afterend", `
+      <div id="galeriaMiniaturasCarrusel" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;max-height:210px;overflow-y:auto;margin-top:8px;padding:6px;background:var(--bg-body);border-radius:8px;border:1px solid var(--border-color);"></div>
+    `);
+  }
+
+  const origAbrirModal = window.agregarFotosExtraProducto;
+  window.agregarFotosExtraProducto = function(idProd) {
+    if (origAbrirModal) origAbrirModal(idProd);
+    renderizarMiniaturasCarruselModal();
+  };
+})();
+
+function renderizarMiniaturasCarruselModal() {
+  const cont = document.getElementById("galeriaMiniaturasCarrusel");
+  const prod = window.PROD_FOTOS_SEL;
+  if (!cont || !prod) return;
+  const fotos = typeof obtenerListaFotosProducto === "function" ? obtenerListaFotosProducto(prod) : [];
+  if (!fotos.length) {
+    cont.innerHTML = `<small style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:10px;">Sin fotos extra en el carrusel.</small>`;
+    return;
+  }
+  cont.innerHTML = fotos.map((url, idx) => `
+    <div style="position:relative;border:1px solid var(--border-color);border-radius:7px;overflow:hidden;background:#fff;">
+      <img src="${url}" style="width:100%;height:78px;object-fit:cover;display:block;" />
+      <span style="position:absolute;top:3px;left:3px;background:rgba(0,0,0,0.7);color:#fff;font-size:10px;padding:1px 5px;border-radius:6px;">#${idx + 1}</span>
+      <div style="display:flex;justify-content:space-around;padding:3px;background:var(--bg-card);">
+        <button type="button" class="btn btn-accent btn-sm" style="padding:2px 6px;font-size:11px;" title="Reemplazar esta foto" onclick="reemplazarFotoIndividualCarrusel(${idx})">🔄</button>
+        <button type="button" class="btn btn-danger btn-sm" style="padding:2px 6px;font-size:11px;" title="Eliminar esta foto" onclick="eliminarFotoIndividualCarrusel(${idx})">🗑️</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function sincronizarListaActualizadaCarrusel(prod, nuevaListaUrls, mensajeExito) {
+  const urlScript = window.URL_CARRUSEL_OFICIAL;
+  const cadenaUrls = nuevaListaUrls.join("|");
+  const idxReg = LISTA_CARRUSEL_NUBE.findIndex(x => String(x.ID_Producto) === String(prod.ID_Producto) || String(x.Codigo_Modelo) === String(prod.Codigo_Modelo));
+  if (idxReg >= 0) LISTA_CARRUSEL_NUBE[idxReg].Galeria_URLs = cadenaUrls;
+  else LISTA_CARRUSEL_NUBE.push({ Codigo_Modelo: String(prod.Codigo_Modelo), ID_Producto: String(prod.ID_Producto), Galeria_URLs: cadenaUrls });
+
+  const mapa = obtenerMapaGaleriasLocal();
+  mapa[String(prod.ID_Producto || prod.Codigo_Modelo)] = nuevaListaUrls;
+  localStorage.setItem("boutique_galerias_extra", JSON.stringify(mapa));
+
+  if (urlScript && !urlScript.includes("PEGA_AQUI")) {
+    await fetch(urlScript, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ accion: "guardarGaleriaModelo", codigo_modelo: String(prod.Codigo_Modelo), id_producto: String(prod.ID_Producto), urls: cadenaUrls }), redirect: "follow" }).catch(() => {});
+  }
+  renderizarMiniaturasCarruselModal();
+  if (typeof renderCatalogoCarruselFinal === "function") renderCatalogoCarruselFinal();
+  else if (typeof renderCatalogo === "function") renderCatalogo();
+  mostrarToast(mensajeExito);
+}
+
+function eliminarFotoIndividualCarrusel(indice) {
+  const prod = window.PROD_FOTOS_SEL;
+  if (!prod || !confirm(`¿Eliminar la foto #${indice + 1} de este carrusel?`)) return;
+  const fotos = obtenerListaFotosProducto(prod).slice();
+  if (indice === 0 && prod.Imagen_URL) return mostrarToast("La foto #1 principal se edita con el botón naranja Actualizar.", true);
+  fotos.splice(indice, 1);
+  sincronizarListaActualizadaCarrusel(prod, fotos, `🗑️ Foto #${indice + 1} eliminada del carrusel.`);
+}
+
+function reemplazarFotoIndividualCarrusel(indice) {
+  const prod = window.PROD_FOTOS_SEL;
+  if (!prod) return;
+  if (indice === 0 && prod.Imagen_URL) return mostrarToast("La foto #1 principal se cambia con el botón naranja Actualizar.", true);
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*";
+  inp.onchange = () => {
+    const file = inp.files && inp.files[0];
+    if (!file) return;
+    const lbl = document.getElementById("estadoConteoFotosModal");
+    lbl.innerHTML = `⏳ Reemplazando foto #${indice + 1}...`;
+    reducirFotoV2(file, async (b64) => {
+      const r = await fetch(window.URL_CARRUSEL_OFICIAL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ accion: "subirImagenExtra", imagen_base64: b64, imagen_nombre: `upd_${Date.now()}.jpg` }), redirect: "follow" });
+      const d = await r.json();
+      if (d && d.url) {
+        const fotos = obtenerListaFotosProducto(prod).slice();
+        fotos[indice] = d.url;
+        lbl.innerHTML = `✅ Foto #${indice + 1} actualizada.`;
+        sincronizarListaActualizadaCarrusel(prod, fotos, `🔄 Foto #${indice + 1} reemplazada con éxito.`);
+      }
+    });
+  };
+  inp.click();
+}
+
+
+
+
+
+
+/* === DESLIZAMIENTO TÁCTIL (SWIPE HORIZONTAL) EN CARRUSEL === */
+(function activarSwipeCarrusel() {
+  let inicioX = 0;
+  document.addEventListener("touchstart", function(e) {
+    const wrap = e.target.closest(".carousel-wrap, .fashion-img-wrap");
+    if (wrap && e.touches.length === 1) inicioX = e.touches[0].clientX;
+  }, { passive: true });
+
+  document.addEventListener("touchend", function(e) {
+    const wrap = e.target.closest(".carousel-wrap, .fashion-img-wrap");
+    if (!wrap || !inicioX || !e.changedTouches.length) return;
+    const diffX = e.changedTouches[0].clientX - inicioX;
+    inicioX = 0;
+    if (Math.abs(diffX) < 35) return;
+    const btn = wrap.querySelector(diffX < 0 ? ".carousel-next, .web-carousel-next" : ".carousel-prev, .web-carousel-prev");
+    if (btn) btn.click();
+  }, { passive: true });
+})();
+
 
   </script>
 </body>
