@@ -2460,6 +2460,496 @@ function imprimirReporteExt() {
 
 
 
+
+
+
+
+
+/* === MÓDULO POS MULTI-PRENDA + CARRUSEL ILIMITADO === */
+let CARRITO_POS = [];
+const SLIDE_CARRUSEL = {};
+
+window.addEventListener("DOMContentLoaded", () => {
+  const cssExtra = document.createElement("style");
+  cssExtra.textContent = `
+    .pos-cart-box { margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--bg-body); border: 1px dashed var(--primary); }
+    .pos-cart-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; margin-bottom: 6px; font-size: 13px; }
+    .carousel-wrap { position: relative; width: 100%; height: 210px; background: #e5e7eb; overflow: hidden; }
+    .carousel-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .carousel-btn { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(15, 23, 42, 0.72); color: #fff; border: none; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; z-index: 3; }
+    .carousel-btn:hover { background: var(--primary); }
+    .carousel-prev { left: 8px; }
+    .carousel-next { right: 8px; }
+    .carousel-counter { position: absolute; bottom: 8px; right: 8px; background: rgba(15, 23, 42, 0.78); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 12px; z-index: 3; }
+  `;
+  document.head.appendChild(cssExtra);
+
+  const inpCant = document.getElementById("posCantidad");
+  if (inpCant && !document.getElementById("btnAgregarCarritoPOS")) {
+    const wrapBtn = document.createElement("div");
+    wrapBtn.className = "form-group";
+    wrapBtn.innerHTML = `<label>Lista Multi-Prenda</label><button type="button" id="btnAgregarCarritoPOS" class="btn btn-accent" style="width:100%;justify-content:center;" onclick="agregarAlCarritoPOS()">➕ Agregar al Ticket</button>`;
+    inpCant.parentElement.insertAdjacentElement("afterend", wrapBtn);
+
+    const gridPos = document.querySelector("#sec-pos .form-grid");
+    if (gridPos) {
+      gridPos.insertAdjacentHTML("afterend", `
+        <div id="boxCarritoPOS" class="pos-cart-box" style="display:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:13.5px;color:var(--primary);">🛍️ Prendas en este Ticket (<span id="lblCountCarrito">0</span>)</strong>
+            <button type="button" class="btn btn-outline btn-sm" onclick="vaciarCarritoPOS()">🗑️ Vaciar Lista</button>
+          </div>
+          <div id="listaItemsCarritoPOS"></div>
+        </div>
+      `);
+    }
+  }
+
+  const fileProd = document.getElementById("prodFotoFile");
+  if (fileProd) {
+    fileProd.setAttribute("multiple", "multiple");
+    const lblFoto = fileProd.previousElementSibling;
+    if (lblFoto) lblFoto.textContent = "Fotos Prenda (Ilimitadas)";
+  }
+  setTimeout(activarCarruselYMultiVenta, 450);
+});
+
+function agregarAlCarritoPOS() {
+  const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(document.getElementById("posProductoSelect").value));
+  if (!p) return mostrarToast("Selecciona una prenda.", true);
+  const cant = Math.max(1, Number(document.getElementById("posCantidad").value) || 1);
+  const idx = CARRITO_POS.findIndex(x => String(x.id) === String(p.ID_Producto));
+  const cantActual = idx >= 0 ? CARRITO_POS[idx].cantidad : 0;
+  if (cantActual + cant > Number(p.Stock_Actual || 0)) return mostrarToast("Stock insuficiente para agregar esa cantidad.", true);
+
+  if (idx >= 0) {
+    CARRITO_POS[idx].cantidad += cant;
+  } else {
+    CARRITO_POS.push({
+      id: p.ID_Producto, codigo: p.Codigo_Modelo, nombre: p.Nombre_Prenda,
+      talla: p.Talla, color: p.Color, precio: Number(p.Precio_Venta_USD || 0),
+      costo: Number(p.Costo_Unitario_USD || 0), cantidad: cant
+    });
+  }
+  document.getElementById("posCantidad").value = 1;
+  renderCarritoPOS();
+  recalcularPOS();
+  mostrarToast(`Agregado: ${cant}x ${p.Nombre_Prenda}`);
+}
+
+function quitarItemCarritoPOS(index) {
+  CARRITO_POS.splice(index, 1);
+  renderCarritoPOS();
+  recalcularPOS();
+}
+
+function vaciarCarritoPOS() {
+  CARRITO_POS = [];
+  renderCarritoPOS();
+  recalcularPOS();
+}
+
+function renderCarritoPOS() {
+  const box = document.getElementById("boxCarritoPOS");
+  const lista = document.getElementById("listaItemsCarritoPOS");
+  const lbl = document.getElementById("lblCountCarrito");
+  if (!box || !lista) return;
+  if (!CARRITO_POS.length) { box.style.display = "none"; return; }
+  box.style.display = "block";
+  const totalUnid = CARRITO_POS.reduce((acc, it) => acc + it.cantidad, 0);
+  if (lbl) lbl.textContent = totalUnid + " prendas";
+  lista.innerHTML = CARRITO_POS.map((it, i) => `
+    <div class="pos-cart-item">
+      <div><strong>${it.cantidad}x</strong> ${it.nombre} <small style="color:var(--text-muted);">(${it.talla}/${it.color})</small></div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <strong>$${(it.precio * it.cantidad).toFixed(2)}</strong>
+        <button type="button" class="btn btn-danger btn-sm" onclick="quitarItemCarritoPOS(${i})">✖</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+function obtenerItemsActivosPOS() {
+  if (CARRITO_POS.length > 0) return CARRITO_POS.slice();
+  const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(document.getElementById("posProductoSelect")?.value));
+  if (!p) return [];
+  const cant = Math.max(1, Number(document.getElementById("posCantidad")?.value) || 1);
+  return [{
+    id: p.ID_Producto, codigo: p.Codigo_Modelo, nombre: p.Nombre_Prenda,
+    talla: p.Talla, color: p.Color, precio: Number(p.Precio_Venta_USD || 0),
+    costo: Number(p.Costo_Unitario_USD || 0), cantidad: cant
+  }];
+}
+
+function activarCarruselYMultiVenta() {
+  window.recalcularPOS = function() {
+    const items = obtenerItemsActivosPOS();
+    if (!items.length) return;
+    const ivaOn = document.getElementById("posAplicarIva")?.value === "SI";
+    const porcIva = typeof obtenerIvaRealApp === "function" ? obtenerIvaRealApp() : Number(ESTADO_APP.configuracion.Porcentaje_IVA || 16);
+    const porcCsh = typeof CFG_EXT !== "undefined" ? CFG_EXT.getPorcCasheaReal() : Number(ESTADO_APP.configuracion.Comision_Cashea || 10);
+    const tasa = Number(ESTADO_APP.configuracion.Tasa_Dia || 50);
+    const envio = document.getElementById("posModalidadEntrega")?.value !== "Tienda" ? (Number(document.getElementById("posCostoEnvio")?.value) || 0) : 0;
+
+    const sub = Number(items.reduce((s, it) => s + (it.precio * it.cantidad), 0).toFixed(2));
+    const costoBase = Number(items.reduce((s, it) => s + (it.costo * it.cantidad), 0).toFixed(2));
+    const iva = ivaOn ? Number((sub * (porcIva / 100)).toFixed(2)) : 0;
+    const tot = Number((sub + iva + envio).toFixed(2));
+
+    document.getElementById("resSubtotal").textContent = "$" + sub.toFixed(2);
+    document.getElementById("resIva").textContent = "$" + iva.toFixed(2);
+    document.getElementById("resTotalUsd").textContent = "$" + tot.toFixed(2);
+    document.getElementById("resTotalBs").textContent = "Bs. " + (tot * tasa).toFixed(2);
+
+    const montoCsh = costoBase * (porcCsh / 100);
+    const montoIvaInt = costoBase * (porcIva / 100);
+    const gananciaLimpia = Math.max(0, sub - costoBase - montoCsh - montoIvaInt);
+
+    let boxPosInfo = document.getElementById("extPosDesgloseInterno");
+    const resSubEl = document.getElementById("resSubtotal");
+    if (resSubEl && !boxPosInfo) {
+      resSubEl.parentElement.insertAdjacentHTML("beforeend", `<div id="extPosDesgloseInterno" style="font-size:11.5px;margin-top:4px;color:var(--text-muted);"></div>`);
+      boxPosInfo = document.getElementById("extPosDesgloseInterno");
+    }
+    if (boxPosInfo) {
+      boxPosInfo.innerHTML = `🔒 <strong>Control Interno:</strong> Reposición: $${costoBase.toFixed(2)} | Cashea (${porcCsh}%): $${montoCsh.toFixed(2)} | IVA (${porcIva}%): $${montoIvaInt.toFixed(2)} | <span style="color:var(--success);font-weight:700;">Ganancia Limpia: $${gananciaLimpia.toFixed(2)} (Bs. ${(gananciaLimpia * tasa).toFixed(2)})</span>`;
+    }
+
+    if (document.getElementById("posTipoVenta")?.value === "Cashea") {
+      const pi = Number(document.getElementById("posCasheaPorcInicial")?.value || 60);
+      const ini = tot * (pi / 100);
+      const cuota = Math.max(0, (tot - ini) / 3);
+      document.getElementById("posCasheaInicialUsd").value = ini.toFixed(2);
+      document.getElementById("posCasheaComisionUsd").value = montoCsh.toFixed(2);
+      if (boxPosInfo) boxPosInfo.innerHTML += `<br>💳 <strong>Plan Cashea:</strong> Inicial $${ini.toFixed(2)} + <strong>3 cuotas de $${cuota.toFixed(2)}</strong>`;
+    }
+  };
+
+  window.procesarVenta = function(btn) {
+    const items = obtenerItemsActivosPOS();
+    if (!items.length) return mostrarToast("Selecciona al menos una prenda.", true);
+
+    for (const it of items) {
+      const prodReal = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(it.id));
+      if (!prodReal || it.cantidad > Number(prodReal.Stock_Actual || 0)) {
+        return mostrarToast(`Stock insuficiente para: ${it.nombre}`, true);
+      }
+    }
+
+    const tipo = document.getElementById("posTipoVenta").value;
+    const cliente = document.getElementById("posCliente").value.trim() || "Cliente Mostrador";
+    const cedula = document.getElementById("posCedula").value.trim();
+    const tel = document.getElementById("posTelefono").value.trim();
+    if (tipo === "Credito" && (cliente === "Cliente Mostrador" || !tel)) return mostrarToast("Coloca nombre y teléfono para crédito.", true);
+
+    const ivaOn = document.getElementById("posAplicarIva").value === "SI";
+    const porcIva = typeof obtenerIvaRealApp === "function" ? obtenerIvaRealApp() : Number(ESTADO_APP.configuracion.Porcentaje_IVA || 16);
+    const porcCsh = typeof CFG_EXT !== "undefined" ? CFG_EXT.getPorcCasheaReal() : Number(ESTADO_APP.configuracion.Comision_Cashea || 10);
+    const tasa = Number(ESTADO_APP.configuracion.Tasa_Dia || 50);
+    const mod = document.getElementById("posModalidadEntrega").value;
+    const envio = mod !== "Tienda" ? (Number(document.getElementById("posCostoEnvio").value) || 0) : 0;
+    const metodoPago = document.getElementById("posMetodoPago").value;
+    const refPago = document.getElementById("posReferencia").value.trim();
+
+    const sub = Number(items.reduce((s, it) => s + (it.precio * it.cantidad), 0).toFixed(2));
+    const ivaExtra = ivaOn ? Number((sub * (porcIva / 100)).toFixed(2)) : 0;
+    const tot = Number((sub + ivaExtra + envio).toFixed(2));
+    const totBs = Number((tot * tasa).toFixed(2));
+
+    let ini = tot, detallePagoExtra = "";
+    if (tipo === "Cashea") {
+      const selCashea = document.getElementById("posCasheaPorcInicial");
+      const etiquetaNivel = selCashea.options[selCashea.selectedIndex]?.text || "";
+      ini = Number(document.getElementById("posCasheaInicialUsd").value) || 0;
+      const restaCashea = Math.max(0, Number((tot - ini).toFixed(2)));
+      const cuotaIndiv = Number((restaCashea / 3).toFixed(2));
+      detallePagoExtra = `\nPlan Cashea: ${etiquetaNivel}\nInicial Pagada (${metodoPago}): $${ini.toFixed(2)}\nResta por Cashea (3 cuotas de $${cuotaIndiv.toFixed(2)}): $${restaCashea.toFixed(2)}`;
+    } else if (tipo === "Credito") {
+      ini = Number(document.getElementById("posCreditoInicial").value) || 0;
+      const restaCred = Math.max(0, Number((tot - ini).toFixed(2)));
+      const venc = document.getElementById("posFechaVenc").value || "Por definir";
+      detallePagoExtra = `\nAbono Inicial (${metodoPago}): $${ini.toFixed(2)}\nSaldo Pendiente: $${restaCred.toFixed(2)}\nVencimiento: ${venc}`;
+    }
+
+    const cfg = ESTADO_APP.configuracion;
+    const ext = ESTADO_WEB_EXTRA.configuracion_extra || {};
+    const fechaNota = new Date().toLocaleString("es-VE");
+    const proxNum = String((Number(ext.Correlativo_Ticket || 0) + 1)).padStart(6, "0");
+    const lineaRazon = ext.Razon_Social ? `${ext.Razon_Social}\n` : "";
+    const lineaRif = ext.RIF ? `RIF: ${ext.RIF}\n` : "";
+    const lineaIg = ext.Instagram ? `IG: ${ext.Instagram}\n` : "";
+    const politicas = ext.Politicas_Ticket ? `\nPOLÍTICAS DE CAMBIO Y GARANTÍA:\n${ext.Politicas_Ticket}\n` : "";
+    const lineaEnvio = envio > 0 ? `Costo Envío: $${envio.toFixed(2)}\n` : "";
+    const lineaRef = refPago ? `Ref. Pago: ${refPago}\n` : "";
+
+    const lineasDetalle = items.map(it => `${it.cantidad}x ${it.nombre} (${it.talla}/${it.color}) - $${(it.precio * it.cantidad).toFixed(2)}`).join("\n");
+    const resumenPrendasCorto = items.map(it => `${it.cantidad}x ${it.nombre}`).join(", ");
+
+    const plantillaTicket =
+`========================================
+*${(cfg.Nombre_Boutique || "ICONIKAS FASHION").toUpperCase()}*
+${lineaRazon}${lineaRif}${cfg.Direccion} - ${cfg.Ciudad}
+Telf: ${cfg.Telefono}
+${lineaIg}========================================
+NOTA DE ENTREGA N°: {{CORRELATIVO}}
+Fecha: ${fechaNota}
+----------------------------------------
+DATOS DEL CLIENTE:
+Nombre: ${cliente}
+${cedula ? "C.I./RIF: " + cedula + "\n" : ""}${tel ? "Telf: " + tel + "\n" : ""}Entrega: ${mod}
+----------------------------------------
+DETALLE DE COMPRA:
+${lineasDetalle}
+----------------------------------------
+Subtotal: $${sub.toFixed(2)}
+${ivaOn ? `IVA (${porcIva}%): $${ivaExtra.toFixed(2)}\n` : ""}${lineaEnvio}*TOTAL A PAGAR ($ BCV): $${tot.toFixed(2)}*
+Tasa Oficial BCV: Bs. ${tasa.toFixed(2)}
+*TOTAL EN BOLÍVARES: Bs. ${totBs.toFixed(2)}*
+----------------------------------------
+FORMA DE PAGO: ${tipo.toUpperCase()} (${metodoPago})
+${lineaRef}${detallePagoExtra.trim()}
+----------------------------------------${politicas}========================================
+   ¡Gracias por preferirnos!
+  Este documento no es factura fiscal.
+========================================`;
+
+    ultimoReciboTelefono = tel.replace(/\D/g, "");
+    ultimoReciboTexto = plantillaTicket.replace("{{CORRELATIVO}}", proxNum);
+    ultimoReciboObjeto = {
+      id: "TKT-" + Date.now(), correlativo: proxNum, fecha: fechaNota,
+      cliente: cliente, cedula: cedula, telefono: ultimoReciboTelefono,
+      prenda: resumenPrendasCorto, total_usd: "$" + tot.toFixed(2),
+      total_bs: "Bs. " + totBs.toFixed(2), tipo_venta: tipo, texto: ultimoReciboTexto
+    };
+
+    document.getElementById("reciboTexto").textContent = ultimoReciboTexto;
+    const mostrarTkt = typeof CFG_EXT !== "undefined" ? CFG_EXT.ticketOn : true;
+    document.getElementById("reciboDigitalBox").style.display = mostrarTkt ? "block" : "none";
+
+    setBotonCargando(btn, true);
+    let pendientes = items.length;
+    let alertaStock = "";
+
+    items.forEach((it, idx) => {
+      const subIt = Number((it.precio * it.cantidad).toFixed(2));
+      const prop = sub > 0 ? (subIt / sub) : 0;
+      const ivaIt = Number((ivaExtra * prop).toFixed(2));
+      const envIt = idx === 0 ? envio : 0;
+      const totIt = Number((subIt + ivaIt + envIt).toFixed(2));
+      const totBsIt = Number((totIt * tasa).toFixed(2));
+      const iniIt = Number((ini * prop).toFixed(2));
+      const costoIt = Number((it.costo * it.cantidad).toFixed(2));
+      const cshIt = Number((costoIt * (porcCsh / 100)).toFixed(2));
+      const ivaIntIt = Number((costoIt * (porcIva / 100)).toFixed(2));
+      const ganIt = Number(Math.max(0, subIt - costoIt - cshIt - ivaIntIt).toFixed(2));
+
+      const prodObj = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(it.id));
+      const rest = (Number(prodObj?.Stock_Actual || 0)) - it.cantidad;
+      if (rest <= Number(cfg.Stock_Minimo || 3)) alertaStock += ` Quedan ${rest} de ${it.nombre}.`;
+
+      const payload = {
+        accion: "registrarVenta", cliente: cliente, cedula: cedula,
+        telefono_cliente: tel, id_producto: it.id, prenda_detalle: `${it.nombre} (${it.talla}/${it.color})`,
+        cantidad: it.cantidad, subtotal_usd: subIt, iva_aplicado_usd: ivaIt, total_usd: totIt, total_bs: totBsIt,
+        tasa_usada: tasa, tipo_venta: tipo, metodo_pago: metodoPago,
+        referencia_pago: refPago, inicial_cobrada_usd: iniIt,
+        comision_cashea_usd: cshIt, ganancia_neta_usd: ganIt,
+        fecha_vencimiento: document.getElementById("posFechaVenc").value,
+        modalidad_entrega: mod, agencia_repartidor: document.getElementById("posAgencia").value.trim(),
+        ciudad_destino: document.getElementById("posCiudadDestino").value.trim(),
+        direccion_envio: document.getElementById("posDireccionEnvio").value.trim(), costo_envio_usd: envIt
+      };
+
+      enviarAlServidor(payload, () => {
+        pendientes--;
+        if (pendientes <= 0) {
+          setBotonCargando(btn, false, "✅ Registrar Venta y Ticket");
+          vaciarCarritoPOS();
+          mostrarToast("Venta multi-prenda y Ticket guardados.");
+          cargarDatosServidor(false);
+        }
+      }, () => {
+        pendientes--;
+        if (pendientes <= 0) setBotonCargando(btn, false, "✅ Registrar Venta y Ticket");
+      });
+    });
+
+    hablarGoogle("Venta registrada." + alertaStock);
+    if (typeof guardarTicketEnNubeWeb === "function") guardarTicketEnNubeWeb(plantillaTicket, ultimoReciboObjeto);
+  };
+
+  window.renderCatalogo = function() {
+    const grid = document.getElementById("catalogGrid");
+    if (!grid) return;
+    const txt = (document.getElementById("filtroCatalogoTexto").value || "").toLowerCase();
+    const cat = document.getElementById("filtroCatalogoCat").value;
+    const min = Number(ESTADO_APP.configuracion.Stock_Minimo || 3);
+    grid.innerHTML = "";
+    const sinFotoSvg = "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' width='300' height='200'><rect width='300' height='200' fill='%23e5e7eb'/><text x='50%' y='50%' fill='%236b7280' font-family='sans-serif' text-anchor='middle'>SIN FOTO</text></svg>";
+
+    ESTADO_APP.inventario.filter(p => (cat === "TODOS" || p.Categoria === cat) && `${p.Codigo_Modelo} ${p.Nombre_Prenda} ${p.Talla} ${p.Color}`.toLowerCase().includes(txt)).forEach(p => {
+      const st = Number(p.Stock_Actual || 0);
+      const fotos = obtenerListaFotosProducto(p);
+      if (SLIDE_CARRUSEL[p.ID_Producto] === undefined || SLIDE_CARRUSEL[p.ID_Producto] >= fotos.length) {
+        SLIDE_CARRUSEL[p.ID_Producto] = 0;
+      }
+      const idxActual = SLIDE_CARRUSEL[p.ID_Producto];
+      const imgActual = fotos[idxActual] || sinFotoSvg;
+      const tieneVarias = fotos.length > 1;
+
+      grid.innerHTML += `
+        <div class="product-card">
+          <div class="carousel-wrap">
+            <img id="img-prod-${p.ID_Producto}" src="${imgActual}" />
+            ${tieneVarias ? `<button type="button" class="carousel-btn carousel-prev" onclick="moverCarruselProd('${p.ID_Producto}', -1)">❮</button>` : ""}
+            ${tieneVarias ? `<button type="button" class="carousel-btn carousel-next" onclick="moverCarruselProd('${p.ID_Producto}', 1)">❯</button>` : ""}
+            ${fotos.length > 0 ? `<span id="cnt-prod-${p.ID_Producto}" class="carousel-counter">${idxActual + 1} / ${fotos.length}</span>` : ""}
+          </div>
+          <div class="product-body">
+            <div>
+              <div style="display:flex;justify-content:space-between;"><small>${p.Codigo_Modelo}</small><span class="badge ${st <= min ? 'badge-low' : 'badge-ok'}">Stock: ${st}</span></div>
+              <h4>${p.Nombre_Prenda}</h4>
+              <p style="font-size:12px;color:var(--text-muted);">Talla: ${p.Talla} | Color: ${p.Color}</p>
+            </div>
+            <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">
+              <strong style="color:var(--primary);font-size:17px;">$${Number(p.Precio_Venta_USD).toFixed(2)}</strong>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                <button class="btn btn-sm btn-primary" onclick="document.getElementById('posProductoSelect').value='${p.ID_Producto}';recalcularPOS();navegar('pos',document.querySelectorAll('.nav-item')[1])">Vender</button>
+                <button class="btn btn-sm btn-success" onclick="agregarFotosExtraProducto('${p.ID_Producto}')">📷 +Fotos</button>
+                <button class="btn btn-sm btn-accent" onclick="editarPrendaEnFormulario('${p.ID_Producto}')">Actualizar</button>
+                <button class="btn btn-sm btn-danger" onclick="eliminarRegistroNube('inventario','${p.ID_Producto}')">🗑️</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    });
+  };
+
+  const prevGuardarProd = window.guardarProducto;
+  window.guardarProducto = function(btn) {
+    const fileInp = document.getElementById("prodFotoFile");
+    const archivos = fileInp && fileInp.files ? Array.from(fileInp.files) : [];
+    const cod = document.getElementById("prodCodigo").value.trim();
+    const nom = document.getElementById("prodNombre").value.trim();
+
+    if (archivos.length > 1 && cod && nom) {
+      subirMultiplesFotosNuevas(archivos, (urlsSubidas) => {
+        if (urlsSubidas.length) guardarGaleriaExtraEnNube(cod, urlsSubidas);
+      });
+    }
+    if (prevGuardarProd) prevGuardarProd(btn);
+  };
+  renderCatalogo();
+}
+
+function obtenerMapaGaleriasLocal() {
+  try { return JSON.parse(localStorage.getItem("boutique_galerias_extra") || "{}"); }
+  catch (e) { return {}; }
+}
+
+function obtenerListaFotosProducto(p) {
+  const lista = [];
+  if (p.Imagen_URL) {
+    p.Imagen_URL.toString().split("|").map(u => u.trim()).filter(Boolean).forEach(u => {
+      if (!lista.includes(u)) lista.push(u);
+    });
+  }
+  const extraNube = (ESTADO_WEB_EXTRA.catalogo_web_extra || []).find(
+    x => String(x.Codigo_Modelo) === String(p.Codigo_Modelo) || String(x.ID_Producto) === String(p.ID_Producto)
+  );
+  if (extraNube && extraNube.Galeria_URLs) {
+    extraNube.Galeria_URLs.toString().split("|").map(u => u.trim()).filter(Boolean).forEach(u => {
+      if (!lista.includes(u)) lista.push(u);
+    });
+  }
+  const localMap = obtenerMapaGaleriasLocal();
+  const locArr = localMap[String(p.Codigo_Modelo)] || localMap[String(p.ID_Producto)] || [];
+  locArr.forEach(u => { if (u && !lista.includes(u)) lista.push(u); });
+  return lista;
+}
+
+function moverCarruselProd(idProd, delta) {
+  const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(idProd));
+  if (!p) return;
+  const fotos = obtenerListaFotosProducto(p);
+  if (fotos.length <= 1) return;
+  const total = fotos.length;
+  const actual = Number(SLIDE_CARRUSEL[idProd] || 0);
+  const nuevo = (actual + delta + total) % total;
+  SLIDE_CARRUSEL[idProd] = nuevo;
+  const imgEl = document.getElementById("img-prod-" + idProd);
+  const cntEl = document.getElementById("cnt-prod-" + idProd);
+  if (imgEl) imgEl.src = fotos[nuevo];
+  if (cntEl) cntEl.textContent = `${nuevo + 1} / ${total}`;
+}
+
+function agregarFotosExtraProducto(idProd) {
+  const p = ESTADO_APP.inventario.find(x => String(x.ID_Producto) === String(idProd));
+  if (!p) return;
+  const inp = document.createElement("input");
+  inp.type = "file";
+  inp.accept = "image/*";
+  inp.multiple = true;
+  inp.onchange = () => {
+    const files = Array.from(inp.files || []);
+    if (!files.length) return;
+    mostrarToast(`Subiendo ${files.length} foto(s) al carrusel...`);
+    subirMultiplesFotosNuevas(files, (urls) => {
+      if (!urls.length) return mostrarToast("No se pudieron procesar las fotos.", true);
+      guardarGaleriaExtraEnNube(p.Codigo_Modelo, urls, p.ID_Producto);
+      renderCatalogo();
+      mostrarToast(`¡${urls.length} foto(s) agregadas al carrusel!`);
+    });
+  };
+  inp.click();
+}
+
+function subirMultiplesFotosNuevas(archivos, callbackFinal) {
+  const urls = [];
+  let idx = 0;
+  function procesarSiguiente() {
+    if (idx >= archivos.length) return callbackFinal(urls);
+    const f = archivos[idx++];
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      const b64 = e.target.result;
+      try {
+        const resp = await fetch(URL_APPS_SCRIPT_WEB_EXTRA, {
+          method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ accion: "subirImagenExtra", imagen_base64: b64, imagen_nombre: f.name }),
+          redirect: "follow"
+        });
+        const data = await resp.json();
+        urls.push(data && data.url ? data.url : b64);
+      } catch (err) { urls.push(b64); }
+      procesarSiguiente();
+    };
+    reader.readAsDataURL(f);
+  }
+  procesarSiguiente();
+}
+
+function guardarGaleriaExtraEnNube(codigoModelo, nuevasUrls, idProd) {
+  const mapa = obtenerMapaGaleriasLocal();
+  const clave = String(codigoModelo);
+  const actuales = Array.isArray(mapa[clave]) ? mapa[clave] : [];
+  mapa[clave] = [...new Set([...actuales, ...nuevasUrls])];
+  localStorage.setItem("boutique_galerias_extra", JSON.stringify(mapa));
+  fetch(URL_APPS_SCRIPT_WEB_EXTRA, {
+    method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ accion: "guardarGaleriaModelo", codigo_modelo: clave, id_producto: idProd || "", urls: mapa[clave].join("|") }),
+    redirect: "follow"
+  }).then(() => { if (typeof cargarDatosNubeWeb === "function") cargarDatosNubeWeb(false); }).catch(() => {});
+}
+
+
+
+
+
+
+
+
   </script>
 </body>
 </html>
